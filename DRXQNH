@@ -1,7 +1,11 @@
 -- Keep script bindings private while avoiding the 200 top-level local-register limit.
 setfenv(1, setmetatable({}, { __index = getfenv() }))
 
-REQUIRED_LOCAL_USERNAME = "DefNotAHaxerLO15"
+ALLOWED_LOCAL_USERNAMES = {
+    ["DefNotAHaxerLO15"] = true,
+    ["Illchay_Chris"] = true,
+    ["Decboogiman13"] = true
+}
 
 TweenService = game:GetService("TweenService")
 Players = game:GetService("Players")
@@ -9,7 +13,7 @@ RunService = game:GetService("RunService")
 HttpService = game:GetService("HttpService")
 
 player = Players.LocalPlayer
-if not player or player.Name ~= REQUIRED_LOCAL_USERNAME then
+if not player or not ALLOWED_LOCAL_USERNAMES[player.Name] then
     warn("[Token Hub] Script stopped: local username is not authorized.")
     return
 end
