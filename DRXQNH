@@ -1101,9 +1101,9 @@ GROUP_WINDOW = 1
 farmPrecise = true
 precisePriority = "Before flames"
 preciseGoal = "Mixed"
-standInShot = false
-standShotAt = 80
-standMarkForScorch = false
+standInShot = true
+standShotAt = 70
+standMarkForScorch = true
 AVOID_RADIUS = 2
 SPOIL_RADIUS = 6
 visitedCrosshairs = {}
@@ -1536,6 +1536,9 @@ tokenHubConnect(particles.ChildRemoved, function(obj)
     crosshairSeenLive[obj] = nil
     crosshairSkip[obj] = nil
     visitedCrosshairs[obj] = nil
+    if preciseFarm and preciseFarm.retries then
+        preciseFarm.retries[obj] = nil
+    end
     if preciseLock == obj then
         preciseLock = nil
     end
@@ -1706,7 +1709,7 @@ function steerTarget(rootPos, goalPos, hazards)
     return sideB
 end
 
-MARK_CLEAR = 6
+MARK_CLEAR = 8
 
 function preciseKeepOut()
     return 4.75
@@ -1950,7 +1953,7 @@ function inwardRetreat(rootPos, hazards)
     return best
 end
 
-showAvoidZone = true
+showAvoidZone = false
 avoidParts = {}
 avoidDrawAt = 0
 
@@ -5291,7 +5294,7 @@ WebhookTab:CreateParagraph({
     Content = "Nothing here yet"
 })
 
-smileyWaitBoost = true
+smileyWaitBoost = false
 smileyMinDupes = 5
 smileyRules = {}
 
@@ -5367,19 +5370,23 @@ Tab = FarmTab
 autoPolarBear = false
 
 autoPlanters = false
-planterClaimPercent = 100
+-- The saved HarvestPercent setting predates the Claim at percent control.
+-- Use the same value for the active planter claim threshold by default.
+planterClaimPercent = 20
 planterClaimHours = 24
+harvestAtPercent = true
+harvestPercent = 20
 allowedPlanters = {
     ["Heat-Treated Planter"] = true,
     ["Hydroponic Planter"] = true,
     ["Petal Planter"] = true
 }
 nectarPlan = {
-    Invigorating = { farm = true, priority = 1, minHours = 4 },
-    Refreshing = { farm = true, priority = 2, minHours = 4 },
-    Motivating = { farm = true, priority = 3, minHours = 4 },
-    Satisfying = { farm = true, priority = 4, minHours = 4 },
-    Comforting = { farm = true, priority = 5, minHours = 4 }
+    Invigorating = { farm = true, priority = 1, minHours = 16 },
+    Refreshing = { farm = true, priority = 2, minHours = 16 },
+    Motivating = { farm = true, priority = 3, minHours = 16 },
+    Satisfying = { farm = true, priority = 4, minHours = 16 },
+    Comforting = { farm = true, priority = 5, minHours = 16 }
 }
 
 PlantersTab:CreateSection("Auto")
@@ -5407,7 +5414,7 @@ PlantersTab:CreateSlider({
     Range = { 1, 100 },
     Increment = 1,
     Suffix = "%",
-    CurrentValue = 100,
+    CurrentValue = 20,
     Flag = "HarvestPercent",
     Callback = function(Value)
         harvestPercent = Value
@@ -5872,7 +5879,7 @@ PlantersTab:CreateSlider({
     Range = { 1, 100 },
     Increment = 1,
     Suffix = "%",
-    CurrentValue = 100,
+    CurrentValue = 20,
     Flag = "PlanterClaimPercent",
     Callback = function(Value) planterClaimPercent = Value end
 })
@@ -6086,7 +6093,7 @@ FarmTab:CreateSlider({
     Range = { 1, 20 },
     Increment = 1,
     Suffix = " studs",
-    CurrentValue = 6,
+    CurrentValue = 8,
     Flag = "AvoidDistance",
     Callback = function(Value)
         MARK_CLEAR = Value
@@ -6095,7 +6102,7 @@ FarmTab:CreateSlider({
 
 FarmTab:CreateToggle({
     Name = "Stand In Precise Mark To Build Scorching Boost Tokens",
-    CurrentValue = false,
+    CurrentValue = true,
     Flag = "StandMarkForScorch",
     Callback = function(Value)
         standMarkForScorch = Value
@@ -6107,7 +6114,7 @@ FarmTab:CreateToggle({
 
 FarmTab:CreateToggle({
     Name = "Stand In Precise Shot",
-    CurrentValue = false,
+    CurrentValue = true,
     Flag = "StandInPreciseShot",
     Callback = function(Value)
         standInShot = Value
@@ -6122,7 +6129,7 @@ FarmTab:CreateSlider({
     Range = { 1, 100 },
     Increment = 1,
     Suffix = "%",
-    CurrentValue = 80,
+    CurrentValue = 70,
     Flag = "StandShotAt",
     Callback = function(Value)
         standShotAt = Value
@@ -6131,11 +6138,11 @@ FarmTab:CreateSlider({
 
 FarmTab:CreateSection("Flames")
 
-farmFlames = true
+farmFlames = false
 
 FarmTab:CreateToggle({
     Name = "Farm Flames",
-    CurrentValue = true,
+    CurrentValue = false,
     Flag = "FarmFlames",
     Callback = function(Value)
         farmFlames = Value
@@ -6163,11 +6170,11 @@ FarmTab:CreateSlider({
     end
 })
 
-lineupXflameScorch = true
+lineupXflameScorch = false
 
 FarmTab:CreateToggle({
     Name = "Lineup X-Flame With Scorch",
-    CurrentValue = true,
+    CurrentValue = false,
     Flag = "LineupXflameScorch",
     Callback = function(Value)
         lineupXflameScorch = Value
@@ -6255,7 +6262,7 @@ convertNextAt = 0
 convertingHome = false
 convertMaking = false
 convertHoldUntil = nil
-convertWait = 15
+convertWait = 10
 convertFullSince = nil
 
 -- Wealth Clock position: workspace.Toys["Wealth Clock"].Platform.Circle
@@ -6641,7 +6648,7 @@ VisualsTab:CreateToggle({
 
 VisualsTab:CreateToggle({
     Name = "Show Avoid Zone",
-    CurrentValue = true,
+    CurrentValue = false,
     Flag = "ShowAvoidZone",
     Callback = function(Value)
         showAvoidZone = Value
@@ -7278,11 +7285,11 @@ FarmTab:CreateToggle({
     end
 })
 
-collectBearMorph = true
+collectBearMorph = false
 
 FarmTab:CreateToggle({
     Name = "Collect Bear Morph",
-    CurrentValue = true,
+    CurrentValue = false,
     Flag = "CollectBearMorph",
     Callback = function(Value)
         collectBearMorph = Value
@@ -7291,14 +7298,14 @@ FarmTab:CreateToggle({
 
 FarmTab:CreateToggle({
     Name = "Wait For Boost Before Smiley",
-    CurrentValue = true,
+    CurrentValue = false,
     Flag = "WaitForBoostBeforeSmiley",
     Callback = function(Value)
         smileyWaitBoost = Value
     end
 })
 
-addSmileyBuffWait("Inspire", true, 2, "WaitInspireSmiley", "InspireSmileyStacks2")
+addSmileyBuffWait("Inspire", false, 2, "WaitInspireSmiley", "InspireSmileyStacks2")
 addSmileyBuffWait("Red Boost", false, 1, "WaitRedBoostSmiley", "RedBoostSmileyStacks1")
 addSmileyBuffWait("Focus", false, 1, "WaitFocusSmiley", "FocusSmileyStacks1")
 addSmileyBuffWait("Bear Morph", false, 1, "WaitBearMorphSmiley", "BearMorphSmileyStacks1")
@@ -7340,19 +7347,19 @@ ui.convertWait = FarmTab:CreateSlider({
     Range = { 0, 60 },
     Increment = 1,
     Suffix = " sec",
-    CurrentValue = 15,
+    CurrentValue = 10,
     Flag = "ConvertWait",
     Callback = function(Value)
         convertWait = Value
     end
 })
 
-convertHiveBalloon = false
+convertHiveBalloon = true
 balloonMinutes = 15
 
 FarmTab:CreateToggle({
     Name = "Convert Hive Balloon",
-    CurrentValue = false,
+    CurrentValue = true,
     Flag = "ConvertHiveBalloon",
     Callback = function(Value)
         convertHiveBalloon = Value
@@ -8931,8 +8938,8 @@ function collectTokens(humanoid, root)
             return false
         end
         local distance = target.Parent and flatDist(target.Position, root.Position) or math.huge
-        if target.Parent and distance <= 3.5 then
-            -- Within 3.5 studs the token task is done. Ignore the lingering part
+        if target.Parent and distance <= 2 then
+            -- Within 2 horizontal studs the token task is done. Ignore the lingering part
             -- and pick another token in this same pass.
             ignored[target] = true
             if lockedFarmToken == target then lockedFarmToken = nil end
@@ -10607,3 +10614,4 @@ tokenHubConnect(RunService.Heartbeat, function(delta)
     perfMeasure("heartbeat", heartbeatStarted)
     reportSlowBlocks(os.clock())
 end)
+
