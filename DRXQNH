@@ -9820,7 +9820,7 @@ function startHiveConvert(root)
 end
 
 function runExtras()
-    if not autoStinger or stopEverything or not tokenHubAlive then return end
+    if not autoStinger or stopEverything or not autoFarm or not tokenHubAlive then return end
     local now = os.clock()
     if now < stingerNextAt then return end
     stingerNextAt = now + 10
