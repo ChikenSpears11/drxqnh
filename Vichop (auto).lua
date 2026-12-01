@@ -35,7 +35,7 @@ local function connect(signal, callback)
 end
 
 local UPSTASH_REST_URL = "https://grateful-boar-219745.upstash.io"
-local UPSTASH_REST_TOKEN = "gQAAAAAAA1phAAIgcDE0ZTQ5NjYyNGI0YTY0ZTA3YjA4NWMyOTVkMDU5YTEyYQ"
+local UPSTASH_REST_TOKEN = "__UPSTASH_REST_TOKEN__"
 
 local settings = {
     mainUsername = "DefNotAHaxerLO15",
@@ -1183,9 +1183,12 @@ end)
 
 antiLagTouched = {}
 antiLagWatched = {}
+antiLagEffectsWatched = {}
 liveMarkModels = {}
 local antiLagAt = 0
 local antiLagOn = false
+local antiLagTextureScanNeeded = true
+local antiLagTextureWatcherReady = false
 local renderReductionEnabled = string.lower(player.Name) ~= "defnotahaxerlo15"
 
 local function applyRenderingPreference()
@@ -1199,11 +1202,11 @@ local function applyRenderingPreference()
     end)
 end
 
-local function antiLagRemember(inst, kind)
+local function antiLagRemember(inst, kind, original)
     if antiLagTouched[inst] then
         return
     end
-    antiLagTouched[inst] = kind
+    antiLagTouched[inst] = { kind = kind, original = original }
 end
 
 local function antiLagConceal(root)
@@ -1214,30 +1217,40 @@ local function antiLagConceal(root)
     table.insert(list, root)
     for _, inst in ipairs(list) do
         if inst:IsA("BasePart") then
+            local original = inst.LocalTransparencyModifier
             inst.LocalTransparencyModifier = 1
-            antiLagRemember(inst, "part")
+            antiLagRemember(inst, "part", original)
         elseif inst:IsA("ParticleEmitter") or inst:IsA("Trail") or inst:IsA("Beam") or inst:IsA("Light") then
+            local original = inst.Enabled
             inst.Enabled = false
-            antiLagRemember(inst, "emit")
+            antiLagRemember(inst, "emit", original)
         elseif inst:IsA("Highlight") then
+            local original = inst.Enabled
             inst.Enabled = false
-            antiLagRemember(inst, "emit")
+            antiLagRemember(inst, "emit", original)
+        elseif inst:IsA("Texture") or inst:IsA("Decal") then
+            local original = inst.Transparency
+            inst.Transparency = 1
+            antiLagRemember(inst, "texture", original)
         end
     end
     antiLagRemember(root, "root")
 end
 
 function antiLagRestore()
-    for inst, kind in pairs(antiLagTouched) do
+    for inst, state in pairs(antiLagTouched) do
         pcall(function()
-            if kind == "part" then
-                inst.LocalTransparencyModifier = 0
-            elseif kind == "emit" then
-                inst.Enabled = true
+            if state.kind == "part" then
+                inst.LocalTransparencyModifier = state.original
+            elseif state.kind == "emit" then
+                inst.Enabled = state.original
+            elseif state.kind == "texture" then
+                inst.Transparency = state.original
             end
         end)
     end
     table.clear(antiLagTouched)
+    antiLagTextureScanNeeded = true
     pcall(function()
         RunService:Set3dRenderingEnabled(true)
     end)
@@ -1260,12 +1273,67 @@ local function antiLagWatch(parent)
     end)
 end
 
+local function antiLagHideEffects(root)
+    if not root then
+        return
+    end
+    local function hideEffect(inst)
+        if antiLagTouched[inst] then
+            return
+        end
+        if inst:IsA("ParticleEmitter") or inst:IsA("Trail") or inst:IsA("Beam") or inst:IsA("Light") or inst:IsA("Highlight") then
+            local original = inst.Enabled
+            inst.Enabled = false
+            antiLagRemember(inst, "emit", original)
+        end
+    end
+    hideEffect(root)
+    for _, inst in ipairs(root:GetDescendants()) do
+        hideEffect(inst)
+    end
+end
+
+local function antiLagWatchEffects(parent)
+    if not parent or antiLagEffectsWatched[parent] then
+        return
+    end
+    antiLagEffectsWatched[parent] = true
+    connect(parent.DescendantAdded, function(inst)
+        if antiLagOn then
+            antiLagHideEffects(inst)
+        end
+    end)
+end
+
+local function antiLagHideWorldTextures()
+    if not antiLagTextureWatcherReady then
+        antiLagTextureWatcherReady = true
+        connect(workspace.DescendantAdded, function(inst)
+            if antiLagOn and (inst:IsA("Texture") or inst:IsA("Decal")) then
+                antiLagConceal(inst)
+            end
+        end)
+    end
+    if antiLagTextureScanNeeded then
+        for _, inst in ipairs(workspace:GetDescendants()) do
+            if inst:IsA("Texture") or inst:IsA("Decal") then
+                antiLagConceal(inst)
+            end
+        end
+        antiLagTextureScanNeeded = false
+    end
+end
+
 local function antiLagApply()
+    antiLagHideWorldTextures()
     local collectibles = workspace:FindFirstChild("Collectibles")
     antiLagWatch(collectibles)
     antiLagConceal(collectibles)
     local particles = workspace:FindFirstChild("Particles")
     if particles then
+        -- Preserve WaitingThorn and its parts so thorn detection keeps working.
+        antiLagWatchEffects(particles)
+        antiLagHideEffects(particles)
         for _, obj in ipairs(particles:GetChildren()) do
             if string.lower(obj.Name) == "crosshair" then
                 antiLagConceal(obj)
@@ -1297,11 +1365,13 @@ local function antiLagApply()
     antiLagConceal(decorations)
     local balloons = workspace:FindFirstChild("Balloons")
     if balloons then
-        for _, child in ipairs(balloons:GetChildren()) do
-            if child.Name ~= "HiveBalloons" then
-                antiLagConceal(child)
-            end
-        end
+        antiLagWatch(balloons)
+        antiLagConceal(balloons)
+    end
+    for _, folderName in ipairs({ "Gadgets", "Leaderboards", "PlayerFlames", "Stations" }) do
+        local folder = workspace:FindFirstChild(folderName)
+        antiLagWatch(folder)
+        antiLagConceal(folder)
     end
     for _, other in ipairs(Players:GetPlayers()) do
         if other ~= player then
@@ -1438,8 +1508,8 @@ connect(RunService.Heartbeat, function()
             if (root.Position - center).Magnitude <= 6 then
                 releaseTravel(root)
                 phase = "centerWait"
-                centerWaitUntil = os.clock() + 5
-                setStatus("At the center of " .. tostring(fieldName or "the field") .. ". Waiting 5 seconds before walking to the vicious bee.")
+                centerWaitUntil = os.clock() + 15
+                setStatus("At the center of " .. tostring(fieldName or "the field") .. ". Waiting 15 seconds before walking to the vicious bee.")
             else
                 setStatus("Tweening to the center of " .. tostring(fieldName or "the field") .. ".")
                 tweenTo(root, humanoid, center)
@@ -1448,7 +1518,7 @@ connect(RunService.Heartbeat, function()
         end
         if phase == "centerWait" then
             if not centerWaitUntil then
-                centerWaitUntil = os.clock() + 5
+                centerWaitUntil = os.clock() + 15
             end
             if os.clock() >= centerWaitUntil then
                 centerWaitUntil = nil
