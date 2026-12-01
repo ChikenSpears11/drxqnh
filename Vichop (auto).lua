@@ -549,11 +549,12 @@ local function publish(payload)
         or (acknowledgement.result ~= 0 and acknowledgement.result ~= 1) then
         return false, "Upstash HSET did not confirm success"
     end
+    -- The write may need clearing even if the separate read-back request fails.
+    hasPublishedCall = true
+    lastPublishedWasTest = call.test
+    lastCallPublishedAt = os.clock()
+    if call.test then testCallHoldUntil = lastCallPublishedAt + 30 end
     if lastVerifiedJob == call.job and lastVerifiedWasTest == call.test then
-        hasPublishedCall = true
-        lastPublishedWasTest = call.test
-        lastCallPublishedAt = os.clock()
-        if call.test then testCallHoldUntil = lastCallPublishedAt + 30 end
         return true, "Upstash confirmed this HSET refresh; read-back was already confirmed for this account/server call."
     end
     local readback = httpCall("GET", redisUrl("hget", key) .. "/" .. urlEncode(string.lower(player.Name)))
@@ -583,10 +584,6 @@ local function publish(payload)
     end
     lastVerifiedJob = call.job
     lastVerifiedWasTest = call.test
-    hasPublishedCall = true
-    lastPublishedWasTest = call.test
-    lastCallPublishedAt = os.clock()
-    if call.test then testCallHoldUntil = lastCallPublishedAt + 30 end
     return true, "Upstash accepted the write and read-back found this call. That does not confirm the main received it."
 end
 local function releaseTravel(root)
