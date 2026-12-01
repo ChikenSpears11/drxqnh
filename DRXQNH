@@ -715,6 +715,39 @@ function slotScore(row)
     return score
 end
 
+function coloredJellyBeanName(tile)
+    local function fromText(value)
+        if typeof(value) ~= "string" then return nil end
+        local lowered = string.lower(value)
+        if string.find(lowered, "sharing", 1, true) then return nil end
+        local color = string.match(lowered, "(%a+)%s+jelly%s*beans?")
+        if color and color ~= "sharing" and color ~= "the" and color ~= "a" then
+            return color .. " Jelly Bean"
+        end
+        return nil
+    end
+    local name = fromText(tile.Name) or fromText(tile:GetAttribute("BuffName"))
+    if name then return name end
+    for _, child in ipairs(tile:GetDescendants()) do
+        name = fromText(child.Name) or fromText(child:GetAttribute("BuffName"))
+        if not name and (child:IsA("TextLabel") or child:IsA("TextButton")) then
+            name = fromText(child.Text)
+        end
+        if name then return name end
+    end
+    return nil
+end
+
+function jellyBeanTimerText(tile)
+    for _, child in ipairs(tile:GetDescendants()) do
+        if child:IsA("TextLabel") or child:IsA("TextButton") then
+            local minutes, seconds = string.match(child.Text, "^(%d+):(%d%d)$")
+            if minutes then return tonumber(minutes) * 60 + tonumber(seconds) end
+        end
+    end
+    return nil
+end
+
 function scanBuffs()
     local now = os.clock()
     local playerGui = player:FindFirstChild("PlayerGui")
@@ -729,7 +762,11 @@ function scanBuffs()
             end
             local id = idForTile(tile, icon)
             local info = id and knownBuffs[id]
-            local name = (info and info.name) or (id and ("Buff " .. tostring(id))) or tile.Name
+            local fraction = timerFraction(tile, icon)
+            local jellyName = autoJellybeans and coloredJellyBeanName(tile) or nil
+            local directSeconds = jellyName and jellyBeanTimerText(tile) or nil
+            if not fraction and not directSeconds then jellyName = nil end
+            local name = jellyName or (info and info.name) or (id and ("Buff " .. tostring(id))) or tile.Name
             if id == PETAL_ASSET_ID then
                 local colored = petalNameForColor(petalIconColor(icon) or petalIconColor(tile))
                 if colored then
@@ -738,9 +775,10 @@ function scanBuffs()
             end
             local old = buffSlots[tile]
             local stacks, rawText = stackFromIcon(icon)
-            local fraction = timerFraction(tile, icon)
             local readAt = now
-            local duration = info and info.duration or nil
+            -- The 60s fallback converts a colored bean's timer bar to seconds.
+            -- Prefer a readable countdown when the game provides one.
+            local duration = jellyName and 60 or (info and info.duration or nil)
             local seconds = (duration and fraction) and (fraction * duration) or nil
             if old and old.id == id then
                 if not stacks then
@@ -758,9 +796,14 @@ function scanBuffs()
                     readAt = old.readAt or now
                 end
             end
+            if jellyName and directSeconds then
+                seconds = directSeconds
+                readAt = now
+            end
             buffSlots[tile] = {
                 id = id,
                 name = name,
+                isJellyBean = jellyName ~= nil,
                 stacks = stacks,
                 text = rawText,
                 fraction = fraction,
@@ -6280,6 +6323,34 @@ FarmTab:CreateToggle({
     end
 })
 
+autoCloudVials = true
+cloudVialCycleAt = os.clock() + 180
+cloudVialNextUseAt = 0
+cloudVialUsesLeft = 0
+
+FarmTab:CreateToggle({
+    Name = "Auto Cloud Vials (3 every 3 min)",
+    CurrentValue = true,
+    Flag = "AutoCloudVials3m",
+    Callback = function(Value)
+        autoCloudVials = Value
+        cloudVialUsesLeft = 0
+        cloudVialCycleAt = os.clock() + 180
+    end
+})
+
+autoJellybeans = false
+jellyBeanNextAt = 0
+
+FarmTab:CreateToggle({
+    Name = "Auto Jellybeans (buff at 15s)",
+    CurrentValue = false,
+    Flag = "AutoJellybeans15s",
+    Callback = function(Value)
+        autoJellybeans = Value
+    end
+})
+
 autoConvert = true
 extraClock = 0
 convertNextAt = 0
@@ -9819,25 +9890,72 @@ function startHiveConvert(root)
     return true
 end
 
+function jellyBeanSecondsLeft()
+    local best = nil
+    for _, buff in pairs(activeBuffs) do
+        if buff.isJellyBean and buff.seconds then
+            local left = math.max(0, buff.seconds - (os.clock() - (buff.readAt or os.clock())))
+            if not best or left < best then best = left end
+        end
+    end
+    return best
+end
+
 function runExtras()
-    if not autoStinger or stopEverything or not autoFarm or not tokenHubAlive then return end
+    if (not autoStinger and not autoCloudVials and not autoJellybeans) or stopEverything or not autoFarm or not tokenHubAlive then return end
     local now = os.clock()
-    if now < stingerNextAt then return end
-    stingerNextAt = now + 10
+    local stingerDue = autoStinger and now >= stingerNextAt
+    if stingerDue then stingerNextAt = now + 10 end
+
+    if autoCloudVials and cloudVialUsesLeft == 0 and now >= cloudVialCycleAt then
+        cloudVialUsesLeft = 3
+        cloudVialNextUseAt = now
+        cloudVialCycleAt = now + 180
+    end
+    local cloudVialDue = autoCloudVials and cloudVialUsesLeft > 0 and now >= cloudVialNextUseAt
+    local jellySeconds = autoJellybeans and jellyBeanSecondsLeft() or nil
+    local jellyDue = jellySeconds and jellySeconds > 0 and jellySeconds <= 15 and now >= jellyBeanNextAt
+    if not stingerDue and not cloudVialDue and not jellyDue then return end
 
     local events = game:GetService("ReplicatedStorage"):FindFirstChild("Events")
     local command = events and events:FindFirstChild("PlayerActivesCommand")
     if not command or not command:IsA("RemoteEvent") then
-        diagnosticLog("auto-stinger-remote", "Auto Stinger | PlayerActivesCommand unavailable", 10)
+        if cloudVialDue then cloudVialNextUseAt = now + 5 end
+        if jellyDue then jellyBeanNextAt = now + 5 end
+        diagnosticLog("auto-consumables-remote", "Auto consumables | PlayerActivesCommand unavailable", 10)
         return
     end
-    -- This sends the same item-use payload shape used for Gumdrops and planters.
-    -- FireServer is a request; the server may reject it if no Stingers are available.
-    local ok, err = pcall(function()
-        command:FireServer({ Name = "Stinger" })
-    end)
-    if not ok then
-        diagnosticLog("auto-stinger-error", "Auto Stinger | " .. tostring(err), 10)
+    -- FireServer is only a request; an unavailable item can be rejected by the server.
+    if stingerDue then
+        local ok, err = pcall(function()
+            command:FireServer({ Name = "Stinger" })
+        end)
+        if not ok then
+            diagnosticLog("auto-stinger-error", "Auto Stinger | " .. tostring(err), 10)
+        end
+    end
+    if cloudVialDue then
+        local ok, err = pcall(function()
+            command:FireServer({ Name = "Cloud Vial" })
+        end)
+        if ok then
+            cloudVialUsesLeft -= 1
+            if cloudVialUsesLeft == 0 and cloudVialCycleAt <= now then
+                cloudVialCycleAt = now + 180
+            end
+        else
+            diagnosticLog("auto-cloud-vial-error", "Auto Cloud Vials | " .. tostring(err), 10)
+        end
+        cloudVialNextUseAt = now + 5
+    end
+    if jellyDue then
+        local ok, err = pcall(function()
+            command:FireServer({ Name = "Jellybeans" })
+        end)
+        jellyBeanNextAt = now + (ok and 30 or 5)
+        if not ok then
+            diagnosticLog("auto-jellybean-error", "Auto Jellybeans | " .. tostring(err), 10)
+        end
     end
 end
 
