@@ -4,7 +4,7 @@ if not (function()
     local allowedUsernames = {
         ["DefNotAHaxerLO15"] = true,
         ["Illchay_Chris"] = true,
-        ["Decboogiman13"] = true.
+        ["Decboogiman13"] = true,
         ["DefNotAHaxerLO13"] = true,
         ["Lemon_lemon877"] = true
     }
