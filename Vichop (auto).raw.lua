@@ -52,7 +52,8 @@ local function readSaved()
             return HttpService:JSONDecode(readfile(settingsPath()))
         end)
         if ok and type(decoded) == "table" then
-            settings.mainUsername = tostring(decoded.mainUsername or "")
+            settings.mainUsername = tostring(decoded.mainUsername or ""):match("^%s*(.-)%s*$")
+            if settings.mainUsername == "" then settings.mainUsername = "DefNotAHaxerLO15" end
             settings.roomCode = tostring(decoded.roomCode or "")
         end
     end
@@ -90,6 +91,8 @@ local serverHopInProgress = false
 local teleportPurpose = nil
 local presenceBusy = false
 local lastPresenceUpdate = 0
+local lastRosterRead = 0
+local cachedRoster = {}
 local lastPostHuntHopAttempt = 0
 local lastAltHopAttempt = 0
 local rejectedCalls = {}
@@ -101,28 +104,17 @@ local lastCallPublishedAt = 0
 local testCallHoldUntil = 0
 local lastCallClearAttempt = 0
 local callClearBusy = false
-local ALT_NAMES = {
-    "DefNotAHaxerLO19",
-    "DefNotAHaxerLO23",
-    "DefNotAHaxerLO14",
-    "DefNotAHaxerLO22",
-    "DefNotAHaxerLO20"
-}
-local ALT_RANK = {}
-for index, name in ipairs(ALT_NAMES) do
-    ALT_RANK[string.lower(name)] = index
-end
 local SERVER_CAPACITY = 6
 local ALT_HOP_TARGET_MAX = 3
-local PRESENCE_TTL_SECONDS = 420
-local PRESENCE_INTERVAL = 180
+local PRESENCE_TTL_SECONDS = 90
+local PRESENCE_INTERVAL = 30
 local CALL_TTL_SECONDS = 240
 local CALL_REFRESH_INTERVAL = 120
 local MAIN_POLL_INTERVAL = 10
 local CALL_FRESHNESS_SECONDS = 180
 local POST_HUNT_QUEUE_GRACE = 8
 local VICHOP_MODE = true
-local ALT_HOP_RETRY_INTERVAL = 5
+local ALT_HOP_RETRY_INTERVAL = 1
 
 local function setStatus(text)
     if text == statusText then
@@ -253,30 +245,32 @@ local function roomKey()
     return "vhive_" .. code
 end
 
-local function relayCallKey(name)
+local function relayCallKey()
     local base = roomKey()
-    if not base then
-        return nil
-    end
-    return base .. "_call_" .. string.lower(name)
+    return base and (base .. "_calls_v2") or nil
 end
 
-local httpCall, redisUrl
+local function presenceKey()
+    local base = roomKey()
+    return base and (base .. "_presence_v2") or nil
+end
+
+local httpCall, redisUrl, urlEncode
 
 local function clearOwnCall()
-    local key = relayCallKey(player.Name)
+    local key = relayCallKey()
     if not key then
         return false, "no room code"
     end
-    local result = httpCall("GET", redisUrl("del", key))
+    local result = httpCall("GET", redisUrl("hdel", key) .. "/" .. urlEncode(string.lower(player.Name)))
     if not result.ok then
         return false, result.detail
     end
     local ok, envelope = pcall(function()
         return HttpService:JSONDecode(result.body)
     end)
-    if not ok or type(envelope) ~= "table" or envelope.error then
-        return false, "malformed Upstash DEL response"
+    if not ok or type(envelope) ~= "table" or envelope.error or type(envelope.result) ~= "number" then
+        return false, "malformed Upstash HDEL response"
     end
     hasPublishedCall = false
     lastPublishedWasTest = false
@@ -302,6 +296,7 @@ httpCall = function(method, url, body)
     }
     if body ~= nil then
         requestData.Body = body
+        requestData.Headers["Content-Type"] = "application/json"
     end
     local ok, result = pcall(requester, requestData)
     if not ok then
@@ -320,7 +315,7 @@ httpCall = function(method, url, body)
     end
     return { ok = true, kind = "ok", status = code, body = responseBody, detail = "HTTP " .. tostring(code) }
 end
-local function urlEncode(text)
+urlEncode = function(text)
     local encoded = string.gsub(text, "([^%w%-_%.~])", function(char)
         return string.format("%%%02X", string.byte(char))
     end)
@@ -439,64 +434,66 @@ callsFromStored = function(data)
     return {}
 end
 
-local function poll()
-    local base = roomKey()
-    if not base then
-        return nil, "no room code"
-    end
-    local keys = {}
-    for _, name in ipairs(ALT_NAMES) do
-        table.insert(keys, relayCallKey(name))
-    end
-    local encoded = {}
-    for _, key in ipairs(keys) do
-        if not key then
-            return nil, "invalid relay key"
-        end
-        table.insert(encoded, urlEncode(key))
-    end
-    local result = httpCall("GET", UPSTASH_REST_URL .. "/mget/" .. table.concat(encoded, "/"))
-    if result.kind == "request" then
-        return nil, result.detail
-    end
+local function redisHashEntries(command, key)
+    if not key then return nil, "room code is empty" end
+    local result = httpCall("GET", redisUrl(command, key))
     if not result.ok then
-        local body = result.body or ""
-        if #body > 160 then body = string.sub(body, 1, 160) end
-        if body == "" then return nil, result.detail .. "; empty response" end
-        return nil, result.detail .. "; body: " .. body
+        return nil, result.detail .. (result.body ~= "" and ("; body: " .. string.sub(result.body, 1, 160)) or "; empty response")
     end
-    local ok, envelope = pcall(function()
-        return HttpService:JSONDecode(result.body)
-    end)
+    local ok, envelope = pcall(function() return HttpService:JSONDecode(result.body) end)
     if not ok or type(envelope) ~= "table" then
-        return nil, "malformed Upstash MGET response"
+        return nil, "empty or malformed Upstash " .. command .. " response"
     end
-    if envelope.error then
-        return nil, "Upstash MGET error: " .. tostring(envelope.error)
-    end
+    if envelope.error then return nil, "Upstash " .. command .. " error: " .. tostring(envelope.error) end
     if type(envelope.result) ~= "table" then
-        return nil, "malformed Upstash MGET value"
+        return nil, "malformed Upstash " .. command .. " value"
     end
-    local calls = {}
-    for index = 1, #keys do
-        local value = envelope.result[index]
-        if typeof(value) == "string" then
-            local data, why = readCall(value)
-            if not data then
-                return nil, "malformed stored call at key " .. tostring(index) .. ": " .. tostring(why)
+    local values = envelope.result
+    local entries = {}
+    if #values > 0 then
+        if #values % 2 ~= 0 then return nil, "malformed Upstash " .. command .. " field pairs" end
+        for index = 1, #values, 2 do
+            if type(values[index]) ~= "string" or type(values[index + 1]) ~= "string" then
+                return nil, "malformed Upstash " .. command .. " field pair"
             end
+            entries[string.lower(values[index])] = values[index + 1]
+        end
+    else
+        for field, value in pairs(values) do
+            if type(field) ~= "string" or type(value) ~= "string" then
+                return nil, "malformed Upstash " .. command .. " field map"
+            end
+            entries[string.lower(field)] = value
+        end
+    end
+    return entries
+end
+
+local function poll()
+    local entries, err = redisHashEntries("hgetall", relayCallKey())
+    if not entries then return nil, err end
+    local calls = {}
+    for name, value in pairs(entries) do
+        local data, why = readCall(value)
+        if not data then
+            warn("[Vicious] Ignoring malformed call from " .. name .. ": " .. tostring(why))
+        else
             for _, call in ipairs(callsFromStored(data)) do
-                table.insert(calls, call)
+                if type(call.who) == "string" and string.lower(call.who) == name then
+                    table.insert(calls, call)
+                else
+                    warn("[Vicious] Ignoring call whose player name does not match " .. name)
+                end
             end
         end
     end
-    return { v = 1, calls = calls }
+    return { v = 2, calls = calls }
 end
 local function publish(payload)
-    if not ALT_RANK[string.lower(player.Name)] then
-        return false, "this account is not in the configured alt list"
+    if isMain() then
+        return false, "the main account cannot publish an alt call"
     end
-    local key = relayCallKey(player.Name)
+    local key = relayCallKey()
     if not key then
         return false, "no room code"
     end
@@ -514,11 +511,14 @@ local function publish(payload)
     if not call then
         return false, invalid
     end
+    if call.who ~= player.Name then
+        return false, "call player name does not match this account"
+    end
     local storedValue = HttpService:JSONEncode(call)
     if #storedValue > 900 then
         return false, "call payload exceeds safe relay value size"
     end
-    local posted = httpCall("POST", redisUrl("set", key) .. "?EX=" .. tostring(CALL_TTL_SECONDS), storedValue)
+    local posted = httpCall("POST", UPSTASH_REST_URL, HttpService:JSONEncode({"HSET", key, string.lower(player.Name), storedValue}))
     if posted.kind == "request" then
         return false, posted.detail
     end
@@ -531,19 +531,18 @@ local function publish(payload)
     local ackOk, acknowledgement = pcall(function()
         return HttpService:JSONDecode(posted.body)
     end)
-    if not ackOk or type(acknowledgement) ~= "table" or acknowledgement.result ~= "OK" then
-        return false, "Upstash SET did not confirm success"
-    end
-    hasPublishedCall = true
-    lastPublishedWasTest = call.test
-    lastCallPublishedAt = os.clock()
-    if call.test then
-        testCallHoldUntil = lastCallPublishedAt + 30
+    if not ackOk or type(acknowledgement) ~= "table"
+        or (acknowledgement.result ~= 0 and acknowledgement.result ~= 1) then
+        return false, "Upstash HSET did not confirm success"
     end
     if lastVerifiedJob == call.job and lastVerifiedWasTest == call.test then
-        return true, "Upstash confirmed this refresh with SET OK; read-back was already confirmed for this account/server call."
+        hasPublishedCall = true
+        lastPublishedWasTest = call.test
+        lastCallPublishedAt = os.clock()
+        if call.test then testCallHoldUntil = lastCallPublishedAt + 30 end
+        return true, "Upstash confirmed this HSET refresh; read-back was already confirmed for this account/server call."
     end
-    local readback = httpCall("GET", redisUrl("get", key))
+    local readback = httpCall("GET", redisUrl("hget", key) .. "/" .. urlEncode(string.lower(player.Name)))
     if not readback.ok then
         return false, "Upstash read-back failed: " .. tostring(readback.detail)
     end
@@ -570,6 +569,10 @@ local function publish(payload)
     end
     lastVerifiedJob = call.job
     lastVerifiedWasTest = call.test
+    hasPublishedCall = true
+    lastPublishedWasTest = call.test
+    lastCallPublishedAt = os.clock()
+    if call.test then testCallHoldUntil = lastCallPublishedAt + 30 end
     return true, "Upstash accepted the write and read-back found this call. That does not confirm the main received it."
 end
 local function releaseTravel(root)
@@ -724,19 +727,9 @@ local function web(method, url, headers, body)
     return result
 end
 
-local function presenceKey(name)
-    local base = roomKey()
-    if not base then
-        return nil
-    end
-    return base .. "_presence_" .. string.lower(name)
-end
-
 local function writePresence()
-    local key = presenceKey(player.Name)
-    if not key then
-        return false, "room code is empty"
-    end
+    local key = presenceKey()
+    if not key then return false, "room code is empty" end
     local payload = HttpService:JSONEncode({
         name = player.Name,
         job = game.JobId,
@@ -745,66 +738,34 @@ local function writePresence()
         main = isMain(),
         at = os.time()
     })
-    local result = httpCall("POST", redisUrl("set", key) .. "?EX=" .. tostring(PRESENCE_TTL_SECONDS), payload)
+    local result = httpCall("POST", UPSTASH_REST_URL, HttpService:JSONEncode({"HSET", key, string.lower(player.Name), payload}))
     if not result.ok then
-        return false, result.detail .. (result.body and (": " .. string.sub(result.body, 1, 120)) or "")
+        return false, result.detail .. (result.body ~= "" and (": " .. string.sub(result.body, 1, 120)) or "; empty response")
     end
-    local ok, envelope = pcall(function()
-        return HttpService:JSONDecode(result.body)
-    end)
-    if not ok or type(envelope) ~= "table" or envelope.error or envelope.result ~= "OK" then
-        return false, "Upstash did not confirm presence write"
+    local ok, envelope = pcall(function() return HttpService:JSONDecode(result.body) end)
+    if not ok or type(envelope) ~= "table" or envelope.error
+        or (envelope.result ~= 0 and envelope.result ~= 1) then
+        return false, "Upstash did not confirm presence HSET"
     end
     return true
 end
 
 local function readPresenceRoster()
-    local keys = {}
-    table.insert(keys, presenceKey(settings.mainUsername))
-    for _, name in ipairs(ALT_NAMES) do
-        table.insert(keys, presenceKey(name))
-    end
-    for _, key in ipairs(keys) do
-        if not key then
-            return nil, "room code is empty"
-        end
-    end
-    local encoded = {}
-    for _, key in ipairs(keys) do
-        table.insert(encoded, urlEncode(key))
-    end
-    local result = httpCall("GET", UPSTASH_REST_URL .. "/mget/" .. table.concat(encoded, "/"))
-    if not result.ok then
-        return nil, result.detail .. (result.body and (": " .. string.sub(result.body, 1, 120)) or "")
-    end
-    local ok, envelope = pcall(function()
-        return HttpService:JSONDecode(result.body)
-    end)
-    if not ok or type(envelope) ~= "table" then
-        return nil, "malformed Upstash presence response"
-    end
-    if envelope.error then
-        return nil, "Upstash MGET error: " .. tostring(envelope.error)
-    end
-    if type(envelope.result) ~= "table" then
-        return nil, "malformed Upstash presence response"
-    end
+    local entries, err = redisHashEntries("hgetall", presenceKey())
+    if not entries then return nil, err end
     local roster = {}
-    for index = 1, #keys do
-        local raw = envelope.result[index]
-        if type(raw) == "string" then
-            local decodedOk, entry = pcall(function()
-                return HttpService:JSONDecode(raw)
-            end)
-            if decodedOk and type(entry) == "table" and type(entry.job) == "string"
-                and tonumber(entry.at) and os.time() - tonumber(entry.at) <= PRESENCE_TTL_SECONDS then
-                roster[string.lower(tostring(entry.name or ""))] = entry
-            end
+    for name, raw in pairs(entries) do
+        local ok, entry = pcall(function() return HttpService:JSONDecode(raw) end)
+        if ok and type(entry) == "table" and type(entry.name) == "string"
+            and string.lower(entry.name) == name and type(entry.job) == "string"
+            and entry.job ~= "" and tonumber(entry.place) == game.PlaceId and tonumber(entry.at)
+            and os.time() - tonumber(entry.at) >= -5
+            and os.time() - tonumber(entry.at) <= PRESENCE_TTL_SECONDS then
+            roster[name] = entry
         end
     end
     return roster
 end
-
 local function reservePublicServer(serverId)
     local base = roomKey()
     if not base then
@@ -884,21 +845,20 @@ local function findLowPopulationServer(roster)
     return nil, "all low-population servers were reserved by another account; retrying"
 end
 
-local function shouldAltHop()
+local function shouldAltHop(roster)
     if #Players:GetPlayers() >= SERVER_CAPACITY then
         return true, "this server is full"
     end
-    local myRank = ALT_RANK[string.lower(player.Name)]
-    if not myRank then
-        return false
-    end
+    local mine = string.lower(player.Name)
+    local mainName = string.lower(settings.mainUsername)
     for _, other in ipairs(Players:GetPlayers()) do
-        if string.lower(other.Name) == string.lower(settings.mainUsername) then
+        local otherName = string.lower(other.Name)
+        if otherName == mainName then
             return true, "the main joined this server"
         end
-        local otherRank = ALT_RANK[string.lower(other.Name)]
-        if other ~= player and otherRank and otherRank < myRank then
-            return true, "a higher-priority alt is already in this server"
+        if other ~= player and otherName < mine and roster[otherName]
+            and roster[otherName].job == game.JobId then
+            return true, "another active alt is already in this server"
         end
     end
     return false
@@ -1006,10 +966,6 @@ local function runPresenceCycle()
         return
     end
     local localIsMain = isMain()
-    local myRank = ALT_RANK[string.lower(player.Name)]
-    if not localIsMain and not myRank then
-        return
-    end
     presenceBusy = true
     if lastPresenceUpdate == 0 or os.clock() - lastPresenceUpdate >= PRESENCE_INTERVAL then
         lastPresenceUpdate = os.clock()
@@ -1022,7 +978,18 @@ local function runPresenceCycle()
         presenceBusy = false
         return
     end
-    local shouldHop, reason = shouldAltHop()
+    local roster = cachedRoster
+    if lastRosterRead == 0 or os.clock() - lastRosterRead >= 15 then
+        local fresh, rosterError = readPresenceRoster()
+        if fresh then
+            roster = fresh
+            cachedRoster = fresh
+            lastRosterRead = os.clock()
+        else
+            setStatus("Server roster unavailable: " .. tostring(rosterError))
+        end
+    end
+    local shouldHop, reason = shouldAltHop(roster)
     if not shouldHop and VICHOP_MODE and not findTarget() then
         shouldHop, reason = true, "no vicious bee in this server"
     end
@@ -1043,12 +1010,15 @@ local function runPresenceCycle()
         return
     end
     lastAltHopAttempt = os.clock()
-    local roster, rosterError = readPresenceRoster()
-    if not roster then
+    local fresh, rosterError = readPresenceRoster()
+    if not fresh then
         setStatus("Server roster unavailable: " .. tostring(rosterError))
         presenceBusy = false
         return
     end
+    roster = fresh
+    cachedRoster = fresh
+    lastRosterRead = os.clock()
     setStatus("Finding a low-population server because " .. tostring(reason) .. ".")
     local serverId, hopError = findLowPopulationServer(roster)
     if not serverId then
@@ -1065,6 +1035,11 @@ local function runPresenceCycle()
         presenceBusy = false
         return
     end
+    if reason == "no vicious bee in this server" and findTarget() then
+        setStatus("A vicious target appeared before the hop. Staying to send the main a call.")
+        presenceBusy = false
+        return
+    end
     startServerHop(serverId, reason)
     presenceBusy = false
 end
@@ -1072,7 +1047,7 @@ end
 task.spawn(function()
     while alive do
         runPresenceCycle()
-        task.wait(5)
+        task.wait(1)
     end
 end)
 
@@ -1186,10 +1161,10 @@ antiLagWatched = {}
 antiLagEffectsWatched = {}
 liveMarkModels = {}
 local antiLagAt = 0
-local antiLagOn = false
+local antiLagOn = true
 local antiLagTextureScanNeeded = true
 local antiLagTextureWatcherReady = false
-local renderReductionEnabled = string.lower(player.Name) ~= "defnotahaxerlo15"
+local renderReductionEnabled = false
 
 local function applyRenderingPreference()
     local gui = player:FindFirstChild("PlayerGui")
@@ -1402,9 +1377,6 @@ end)
 connect(RunService.Heartbeat, function()
     if not alive then
         return
-    end
-    if not antiLagOn and os.clock() - viciousStarted >= 10 then
-        antiLagOn = true
     end
     if antiLagOn and os.clock() - antiLagAt >= 0.5 then
         antiLagAt = os.clock()
@@ -1745,7 +1717,7 @@ Tab:CreateSection("Performance")
 Tab:CreateToggle({
     Name = "Disable ScreenGui and 3D rendering",
     CurrentValue = renderReductionEnabled,
-    Flag = "RenderReduction_" .. string.lower(player.Name),
+    Flag = "RenderReductionDefaultOff_" .. string.lower(player.Name),
     Callback = function(Value)
         renderReductionEnabled = Value == true
         applyRenderingPreference()
