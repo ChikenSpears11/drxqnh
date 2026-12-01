@@ -6351,6 +6351,19 @@ FarmTab:CreateToggle({
     end
 })
 
+autoMagicBean = false
+magicBeanNextAt = os.clock() + 5.1
+
+FarmTab:CreateToggle({
+    Name = "Auto Magic Bean (5.1s)",
+    CurrentValue = false,
+    Flag = "AutoMagicBean5_1s",
+    Callback = function(Value)
+        autoMagicBean = Value
+        if Value then magicBeanNextAt = os.clock() + 5.1 end
+    end
+})
+
 autoConvert = true
 extraClock = 0
 convertNextAt = 0
@@ -9902,10 +9915,12 @@ function jellyBeanSecondsLeft()
 end
 
 function runExtras()
-    if (not autoStinger and not autoCloudVials and not autoJellybeans) or stopEverything or not autoFarm or not tokenHubAlive then return end
+    if (not autoStinger and not autoCloudVials and not autoJellybeans and not autoMagicBean) or stopEverything or not autoFarm or not tokenHubAlive then return end
     local now = os.clock()
     local stingerDue = autoStinger and now >= stingerNextAt
     if stingerDue then stingerNextAt = now + 10 end
+    local magicBeanDue = autoMagicBean and now >= magicBeanNextAt
+    if magicBeanDue then magicBeanNextAt = now + 5.1 end
 
     if autoCloudVials and cloudVialUsesLeft == 0 and now >= cloudVialCycleAt then
         cloudVialUsesLeft = 3
@@ -9915,7 +9930,7 @@ function runExtras()
     local cloudVialDue = autoCloudVials and cloudVialUsesLeft > 0 and now >= cloudVialNextUseAt
     local jellySeconds = autoJellybeans and jellyBeanSecondsLeft() or nil
     local jellyDue = jellySeconds and jellySeconds > 0 and jellySeconds <= 15 and now >= jellyBeanNextAt
-    if not stingerDue and not cloudVialDue and not jellyDue then return end
+    if not stingerDue and not cloudVialDue and not jellyDue and not magicBeanDue then return end
 
     local events = game:GetService("ReplicatedStorage"):FindFirstChild("Events")
     local command = events and events:FindFirstChild("PlayerActivesCommand")
@@ -9955,6 +9970,14 @@ function runExtras()
         jellyBeanNextAt = now + (ok and 30 or 5)
         if not ok then
             diagnosticLog("auto-jellybean-error", "Auto Jellybeans | " .. tostring(err), 10)
+        end
+    end
+    if magicBeanDue then
+        local ok, err = pcall(function()
+            command:FireServer({ Name = "Magic Bean" })
+        end)
+        if not ok then
+            diagnosticLog("auto-magic-bean-error", "Auto Magic Bean | " .. tostring(err), 10)
         end
     end
 end
