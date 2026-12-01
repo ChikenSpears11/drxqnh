@@ -260,8 +260,16 @@ local function presenceKey()
     return base and (base .. "_presence_v2") or nil
 end
 
-local httpApi = http
+local httpApi = type(http) == "table" and http or nil
 local httpCall, redisUrl, urlEncode
+
+local function executorRequest()
+    if typeof(request) == "function" then return request end
+    if typeof(http_request) == "function" then return http_request end
+    if type(syn) == "table" and typeof(syn.request) == "function" then return syn.request end
+    if httpApi and typeof(httpApi.request) == "function" then return httpApi.request end
+    return nil
+end
 
 local function clearOwnCall()
     local key = relayCallKey()
@@ -291,7 +299,7 @@ end
 local callsFromStored
 
 httpCall = function(method, url, body)
-    local requester = request or http_request or (syn and syn.request) or (httpApi and httpApi.request)
+    local requester = executorRequest()
     if typeof(requester) ~= "function" then
         return { ok = false, kind = "request", detail = "request error: no HTTP request function" }
     end
@@ -714,7 +722,7 @@ local function circlePoint(root)
 end
 
 local function web(method, url, headers, body)
-    local requester = request or http_request or (syn and syn.request) or (httpApi and httpApi.request)
+    local requester = executorRequest()
     if typeof(requester) ~= "function" then
         return nil, "the executor cannot send web requests"
     end
