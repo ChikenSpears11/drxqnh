@@ -37,6 +37,11 @@ end
 local UPSTASH_REST_URL = "https://grateful-boar-219745.upstash.io"
 local UPSTASH_REST_TOKEN = "__UPSTASH_REST_TOKEN__"
 
+if UPSTASH_REST_TOKEN == "__UPSTASH_REST_TOKEN__" then
+    warn("[Vichop] Upstash token is missing. Start this script through the local loader.")
+    return
+end
+
 local settings = {
     mainUsername = "DefNotAHaxerLO15",
     roomCode = "drxqnh"
@@ -255,6 +260,7 @@ local function presenceKey()
     return base and (base .. "_presence_v2") or nil
 end
 
+local httpApi = http
 local httpCall, redisUrl, urlEncode
 
 local function clearOwnCall()
