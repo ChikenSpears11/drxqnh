@@ -10,7 +10,7 @@ workspace:WaitForChild("Honeycombs")
 local viciousStarted = os.clock()
 
 -- Vicious bee caller.
--- Alts idle until workspace.Particles.WTs.WaitingThorn exists, then publish that server.
+-- Alts publish a found Vicious Bee or WaitingThorn; otherwise they hop and check again.
 -- The account whose name matches Main Username joins, claims a hive, walks onto the thorn, then circles the field.
 -- Room code is the shared channel. Other people using this script only meet you if they type the same code.
 
@@ -75,6 +75,7 @@ local function writeSaved()
 end
 
 readSaved()
+settings.mainUsername = "DefNotAHaxerLO15"
 
 local travelTween = nil
 local phase = "idle"
@@ -239,7 +240,7 @@ local function findTarget()
 end
 
 local function isMain()
-    return settings.mainUsername ~= "" and string.lower(player.Name) == string.lower(settings.mainUsername)
+    return string.lower(player.Name) == "defnotahaxerlo15"
 end
 
 local function roomKey()
@@ -875,34 +876,70 @@ local function shouldAltHop(roster)
     return false
 end
 
+local function queueThisScript()
+    local queue = queueonteleport or queue_on_teleport
+        or (type(syn) == "table" and syn.queue_on_teleport)
+    if typeof(queue) ~= "function" then
+        return false, "queueonteleport is unavailable in this executor"
+    end
+    if typeof(readfile) ~= "function" then
+        return false, "readfile is unavailable; cannot queue the local script"
+    end
+    local paths = {
+        "C:/Users/coope/AppData/Local/Potassium/scripts/VichopRaw.luau",
+        "scripts/VichopRaw.luau",
+        "VichopRaw.luau"
+    }
+    for _, path in ipairs(paths) do
+        local ok, source = pcall(readfile, path)
+        if ok and type(source) == "string" and source:find("local VICHOP_MODE = true", 1, true) then
+            local queued, err = pcall(queue, source)
+            if queued then return true end
+            return false, "queueonteleport failed: " .. tostring(err)
+        end
+    end
+    return false, "could not read VichopRaw.luau from the Potassium scripts folder"
+end
+
 local function startServerHop(serverId, reason)
-    if not serverId or serverHopInProgress then
+    if serverHopInProgress then
         return false
     end
+    local destination = serverId or "random-public-server"
     phase = "joining"
     serverHopInProgress = true
     teleportPurpose = "server-hop"
-    joinedJob = serverId
+    joinedJob = destination
     teleportStartedAt = os.clock()
     lastTeleport = os.clock()
     task.spawn(function()
-        if not alive or not serverHopInProgress or joinedJob ~= serverId then
+        if not alive or not serverHopInProgress or joinedJob ~= destination then
             return
         end
-        if not isMain() then
+        if not isMain() and hasPublishedCall then
             local cleared, clearError = clearOwnCall()
             if not cleared then
                 warn("[Vicious] Could not clear old alt call before hopping: " .. tostring(clearError))
             end
         end
+        local queued, queueError = queueThisScript()
+        if not queued then
+            warn("[Vicious] Teleport re-execution unavailable: " .. tostring(queueError))
+        end
         local ok, err = pcall(function()
-            TeleportService:TeleportToPlaceInstance(game.PlaceId, serverId, player)
+            if serverId then
+                TeleportService:TeleportToPlaceInstance(game.PlaceId, serverId, player)
+            else
+                TeleportService:Teleport(game.PlaceId, player)
+            end
         end)
-        if not alive or joinedJob ~= serverId then
+        if not alive or joinedJob ~= destination then
             return
         end
         if ok then
-            setStatus("Server hop initiated: " .. tostring(reason) .. ". Destination has 3 or fewer players.")
+            setStatus("Server hop initiated: " .. tostring(reason)
+                .. (serverId and ". Destination had 3 or fewer players when selected." or ". Random public server fallback.")
+                .. (queued and " Script queued for teleport." or " Re-execution failed: " .. tostring(queueError)))
         else
             phase = "idle"
             serverHopInProgress = false
@@ -1022,20 +1059,17 @@ local function runPresenceCycle()
     end
     lastAltHopAttempt = os.clock()
     local fresh, rosterError = readPresenceRoster()
-    if not fresh then
-        setStatus("Server roster unavailable: " .. tostring(rosterError))
-        presenceBusy = false
-        return
+    if fresh then
+        roster = fresh
+        cachedRoster = fresh
+        lastRosterRead = os.clock()
+    else
+        warn("[Vicious] Server roster unavailable; trying to hop anyway: " .. tostring(rosterError))
     end
-    roster = fresh
-    cachedRoster = fresh
-    lastRosterRead = os.clock()
     setStatus("Finding a low-population server because " .. tostring(reason) .. ".")
     local serverId, hopError = findLowPopulationServer(roster)
     if not serverId then
-        setStatus("Server hop waiting: " .. tostring(hopError) .. ". Will retry.")
-        presenceBusy = false
-        return
+        setStatus("Low-population server lookup failed: " .. tostring(hopError) .. ". Trying a random public server.")
     end
     if reason ~= "the main joined this server" and os.clock() < testCallHoldUntil then
         presenceBusy = false
@@ -1057,7 +1091,11 @@ end
 
 task.spawn(function()
     while alive do
-        runPresenceCycle()
+        local ok, err = pcall(runPresenceCycle)
+        if not ok then
+            presenceBusy = false
+            setStatus("Alt hop loop error: " .. tostring(err) .. ". Retrying.")
+        end
         task.wait(1)
     end
 end)
@@ -1128,6 +1166,10 @@ tryJoin = function(data)
         if not alive or phase ~= "joining" or joinedJob ~= call.job then
             return
         end
+        local queued, queueError = queueThisScript()
+        if not queued then
+            warn("[Vicious] Main teleport re-execution unavailable: " .. tostring(queueError))
+        end
         local ok, err = pcall(function()
             TeleportService:TeleportToPlaceInstance(call.place, call.job, player)
         end)
@@ -1141,7 +1183,8 @@ tryJoin = function(data)
             teleportPurpose = nil
             setStatus("Teleport initiation failed: " .. tostring(err))
         else
-            setStatus(call.test and "Test teleport initiated to the alt server." or ("Teleport initiated to " .. call.job .. "."))
+            setStatus((call.test and "Test teleport initiated to the alt server." or ("Teleport initiated to " .. call.job .. "."))
+                .. (queued and " Script queued for teleport." or " Re-execution failed: " .. tostring(queueError)))
         end
     end)
 end
@@ -1581,7 +1624,7 @@ connect(RunService.Heartbeat, function()
                 local wasSeen = phase == "seen"
                 phase = "idle"
                 if not wasSeen then
-                    setStatus("Alt " .. player.Name .. ". Idling until a vicious bee spawns.")
+                    setStatus("Alt " .. player.Name .. ". No vicious target; finding another server.")
                 end
             end
             return
@@ -1648,7 +1691,7 @@ Tab:CreateInput({
     Flag = "MainUsername",
     RemoveTextAfterFocusLost = false,
     Callback = function(Text)
-        settings.mainUsername = Text or ""
+        settings.mainUsername = "DefNotAHaxerLO15"
         writeSaved()
     end
 })
