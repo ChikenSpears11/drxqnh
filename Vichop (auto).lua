@@ -1,3 +1,10 @@
+local bootEnv = typeof(getgenv) == "function" and getgenv() or _G
+if bootEnv.VichopBootJob == game.JobId and os.clock() - (bootEnv.VichopBootAt or 0) < 30 then
+    return
+end
+bootEnv.VichopBootJob = game.JobId
+bootEnv.VichopBootAt = os.clock()
+
 if not game:IsLoaded() then
     game.Loaded:Wait()
 end
@@ -898,6 +905,18 @@ local function queueThisScript()
     for _, path in ipairs(paths) do
         local ok, source = pcall(readfile, path)
         if ok and type(source) == "string" and source:find("local VICHOP_MODE = true", 1, true) then
+            local injected, count = source:gsub(
+                'local UPSTASH_REST_TOKEN = "__UPSTASH_REST_TOKEN__"',
+                function()
+                    return 'local UPSTASH_REST_TOKEN = ' .. string.format("%q", UPSTASH_REST_TOKEN)
+                end,
+                1
+            )
+            if count == 1 then
+                source = injected
+            elseif source:find('local UPSTASH_REST_TOKEN = "__UPSTASH_REST_TOKEN__"', 1, true) then
+                return false, "could not inject the Upstash token into the queued source"
+            end
             local queued, err = pcall(queue, source)
             if queued then return true end
             return false, "queueonteleport failed: " .. tostring(err)
