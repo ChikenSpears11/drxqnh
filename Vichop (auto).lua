@@ -7,6 +7,11 @@ workspace:WaitForChild("FlowerZones")
 workspace:WaitForChild("Particles")
 workspace:WaitForChild("Monsters")
 workspace:WaitForChild("Honeycombs")
+local preloadCharacter = preloadPlayer.Character or preloadPlayer.CharacterAdded:Wait()
+preloadCharacter:WaitForChild("Humanoid")
+preloadCharacter:WaitForChild("HumanoidRootPart")
+-- Give server objects time to replicate after the character appears on a fresh hop.
+task.wait(5)
 local viciousStarted = os.clock()
 
 -- Vicious bee caller.
