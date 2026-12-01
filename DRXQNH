@@ -5803,7 +5803,8 @@ function servicePlanters(humanoid, root)
         end
         if now - planterPendingPlacement.sentAt < 12 then
             consoleLog("Planter placement pending | waiting for owned planter data")
-            return true
+            -- The placement request is already sent; farming can continue while it is verified.
+            return false
         end
         planterPendingPlacement = nil
     end
@@ -7360,6 +7361,10 @@ ui.convertWait = FarmTab:CreateSlider({
 
 convertHiveBalloon = true
 balloonMinutes = 15
+balloonConvertArmed = true
+balloonConvertRetryAt = 0
+balloonCheckAt = 0
+balloonDueCached = false
 
 FarmTab:CreateToggle({
     Name = "Convert Hive Balloon",
@@ -9433,7 +9438,7 @@ function myHiveBalloon()
 end
 
 function balloonReady()
-    if not convertHiveBalloon or convertingHome or xflameCamp then
+    if not convertHiveBalloon or convertingHome then
         return false
     end
     if not myHiveBalloon() then
@@ -10366,17 +10371,7 @@ function farmDecision(humanoid, root)
         explainDecision("No movement", "character humanoid or root is unavailable")
         return
     end
-    if updateScorchAndXflame(humanoid, root) then
-        releaseStandForPriority()
-        explainDecision("X-Flame camp", "camping the x-flame position ahead of every other farm action")
-        return
-    end
     preciseObservePendingGreen()
-    if xflameCenterLocked() and holdFieldCenter(humanoid, root) then
-        releaseStandForPriority()
-        faceTowardFlame(humanoid, root)
-        return
-    end
     if convertingHome then
         releaseStandForPriority()
         explainDecision("Convert", "hive conversion is already in progress")
@@ -10385,27 +10380,64 @@ function farmDecision(humanoid, root)
     end
     local zone = getSelectedZone()
     local fullState, fullSource = pollenFullState()
+    local now = os.clock()
+    if now >= balloonCheckAt then
+        balloonDueCached = autoConvert and balloonReady()
+        balloonCheckAt = now + 0.5
+    end
+    local balloonDue = autoConvert and balloonDueCached
+    if not balloonDue then
+        -- Arm the next balloon only after the ready condition has cleared.
+        balloonConvertArmed = true
+    end
     if autoConvert and fullState == true then
         if not convertFullSince then
-            convertFullSince = os.clock()
+            convertFullSince = now
         end
-        if os.clock() - convertFullSince >= (convertWait or 15) and os.clock() >= (convertNextAt or 0) then
-            releaseStandForPriority()
-            local started = startHiveConvert(root)
-            if started then
-                explainDecision("Convert started", "bag full from " .. fullSource .. "; hive and travel prerequisites were found")
-            else
-                convertFullSince = os.clock() - (convertWait or 15)
-                explainDecision("Convert unavailable", "bag is full but owned hive, spawn position, or hive command is missing; will retry")
-            end
-            return
-        end
-        explainDecision("Convert waiting", string.format("bag full from %s; waiting %.1fs", fullSource, math.max(0, (convertWait or 15) - (os.clock() - convertFullSince))))
     elseif autoConvert and fullState == nil then
         convertFullSince = nil
         diagnosticLog("pollen-unknown", "Conversion not started | pollen state unavailable; waiting for a readable meter", 5)
     else
         convertFullSince = nil
+    end
+    local bagDue = autoConvert and fullState == true and now - convertFullSince >= (convertWait or 15)
+    local balloonAttemptDue = balloonDue and balloonConvertArmed and now >= balloonConvertRetryAt
+    if (bagDue or balloonAttemptDue) and now >= (convertNextAt or 0) then
+        releaseStandForPriority()
+        local started = startHiveConvert(root)
+        if started then
+            if balloonDue then balloonConvertArmed = false end
+            explainDecision("Convert started", bagDue and ("bag full from " .. fullSource) or "hive balloon is ready")
+        else
+            if bagDue then convertFullSince = now - (convertWait or 15) end
+            if balloonAttemptDue then balloonConvertRetryAt = now + 5 end
+            explainDecision("Convert unavailable", "owned hive, spawn position, or hive command is missing; will retry")
+        end
+        return
+    end
+    if autoConvert and fullState == true and not bagDue then
+        explainDecision("Convert waiting", string.format("bag full from %s; waiting %.1fs", fullSource, math.max(0, (convertWait or 15) - (now - convertFullSince))))
+    end
+    if useCustomSpeed then
+        humanoid.WalkSpeed = customSpeed
+    end
+    if autoPlanters and servicePlanters(humanoid, root) then
+        releaseStandForPriority()
+        returnFieldTarget = nil
+        returnFieldName = nil
+        explainDecision("Planters", "visiting an owned mature planter or carrying out the highest-priority nectar assignment")
+        faceTowardFlame(humanoid, root)
+        return
+    end
+    if updateScorchAndXflame(humanoid, root) then
+        releaseStandForPriority()
+        explainDecision("X-Flame camp", "camping the x-flame position after conversion and planters")
+        return
+    end
+    if xflameCenterLocked() and holdFieldCenter(humanoid, root) then
+        releaseStandForPriority()
+        faceTowardFlame(humanoid, root)
+        return
     end
     if returnFieldName ~= selectedFieldName then
         returnFieldTarget = nil
@@ -10429,14 +10461,6 @@ function farmDecision(humanoid, root)
         end
         returnFieldTarget = nil
         returnFieldName = nil
-    end
-    if useCustomSpeed then
-        humanoid.WalkSpeed = customSpeed
-    end
-    if autoPlanters and servicePlanters(humanoid, root) then
-        explainDecision("Planters", "visiting an owned mature planter or carrying out the highest-priority nectar assignment")
-        faceTowardFlame(humanoid, root)
-        return
     end
     if runFarmActions(humanoid, root) then
         return
