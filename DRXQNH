@@ -1,11 +1,19 @@
+-- Exit before creating script state, UI, connections, or moving the character.
+-- The locals inside this function do not consume chunk-level registers.
+if not (function()
+    local allowedUsernames = {
+        ["DefNotAHaxerLO15"] = true,
+        ["Illchay_Chris"] = true,
+        ["Decboogiman13"] = true
+    }
+    local localPlayer = game:GetService("Players").LocalPlayer
+    return localPlayer and allowedUsernames[localPlayer.Name] == true
+end)() then
+    return
+end
+
 -- Keep script bindings private while avoiding the 200 top-level local-register limit.
 setfenv(1, setmetatable({}, { __index = getfenv() }))
-
-ALLOWED_LOCAL_USERNAMES = {
-    ["DefNotAHaxerLO15"] = true,
-    ["Illchay_Chris"] = true,
-    ["Decboogiman13"] = true
-}
 
 TweenService = game:GetService("TweenService")
 Players = game:GetService("Players")
@@ -13,10 +21,6 @@ RunService = game:GetService("RunService")
 HttpService = game:GetService("HttpService")
 
 player = Players.LocalPlayer
-if not player or not ALLOWED_LOCAL_USERNAMES[player.Name] then
-    warn("[Token Hub] Script stopped: local username is not authorized.")
-    return
-end
 
 folder = workspace:WaitForChild("Collectibles")
 flowerZones = workspace:WaitForChild("FlowerZones")
