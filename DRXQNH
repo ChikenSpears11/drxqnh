@@ -6265,6 +6265,21 @@ ui.petals = FarmTab:CreateToggle({
     end
 })
 
+FarmTab:CreateSection("Consumables")
+
+autoStinger = true
+stingerNextAt = os.clock() + 10
+
+FarmTab:CreateToggle({
+    Name = "Auto Stinger (10s)",
+    CurrentValue = true,
+    Flag = "AutoStinger10s",
+    Callback = function(Value)
+        autoStinger = Value
+        if Value then stingerNextAt = os.clock() + 10 end
+    end
+})
+
 autoConvert = true
 extraClock = 0
 convertNextAt = 0
@@ -9805,6 +9820,25 @@ function startHiveConvert(root)
 end
 
 function runExtras()
+    if not autoStinger or stopEverything or not tokenHubAlive then return end
+    local now = os.clock()
+    if now < stingerNextAt then return end
+    stingerNextAt = now + 10
+
+    local events = game:GetService("ReplicatedStorage"):FindFirstChild("Events")
+    local command = events and events:FindFirstChild("PlayerActivesCommand")
+    if not command or not command:IsA("RemoteEvent") then
+        diagnosticLog("auto-stinger-remote", "Auto Stinger | PlayerActivesCommand unavailable", 10)
+        return
+    end
+    -- This sends the same item-use payload shape used for Gumdrops and planters.
+    -- FireServer is a request; the server may reject it if no Stingers are available.
+    local ok, err = pcall(function()
+        command:FireServer({ Name = "Stinger" })
+    end)
+    if not ok then
+        diagnosticLog("auto-stinger-error", "Auto Stinger | " .. tostring(err), 10)
+    end
 end
 
 
