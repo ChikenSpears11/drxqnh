@@ -6075,7 +6075,7 @@ task.spawn(function()
         end
     end
     while tokenHubAlive do
-        if autoDig and not stopEverything then
+        if autoDig and not stopEverything and not autoMagicBean then
             pcall(runToolCollect)
         end
         task.wait(0.1)
@@ -6355,6 +6355,7 @@ FarmTab:CreateToggle({
 
 autoMagicBean = false
 magicBeanNextAt = os.clock() + 5.1
+magicBeanHeldRoot = nil
 
 FarmTab:CreateToggle({
     Name = "Auto Magic Bean (5.1s)",
@@ -9760,6 +9761,7 @@ function collectToy(humanoid, root, name)
         if name == "Sticker Stack" and useTicketsToStack then
             task.spawn(function()
                 task.wait(0.5)
+                if autoMagicBean or stopEverything or not autoFarm then return end
                 local stackEvents = game:GetService("ReplicatedStorage"):FindFirstChild("Events")
                 local activate = stackEvents and stackEvents:FindFirstChild("StickerStackActivate")
                 if activate then
@@ -9917,12 +9919,28 @@ function jellyBeanSecondsLeft()
 end
 
 function runExtras()
-    if (not autoStinger and not autoCloudVials and not autoJellybeans and not autoMagicBean) or stopEverything or not autoFarm or not tokenHubAlive then return end
+    if stopEverything or not autoFarm or not tokenHubAlive then return end
     local now = os.clock()
+    if autoMagicBean then
+        if now < magicBeanNextAt then return end
+        magicBeanNextAt = now + 5.1
+        local events = game:GetService("ReplicatedStorage"):FindFirstChild("Events")
+        local command = events and events:FindFirstChild("PlayerActivesCommand")
+        if not command or not command:IsA("RemoteEvent") then
+            diagnosticLog("auto-magic-bean-remote", "Auto Magic Bean | PlayerActivesCommand unavailable", 10)
+            return
+        end
+        local ok, err = pcall(function()
+            command:FireServer({ Name = "Magic Bean" })
+        end)
+        if not ok then
+            diagnosticLog("auto-magic-bean-error", "Auto Magic Bean | " .. tostring(err), 10)
+        end
+        return
+    end
+    if not autoStinger and not autoCloudVials and not autoJellybeans then return end
     local stingerDue = autoStinger and now >= stingerNextAt
     if stingerDue then stingerNextAt = now + 10 end
-    local magicBeanDue = autoMagicBean and now >= magicBeanNextAt
-    if magicBeanDue then magicBeanNextAt = now + 5.1 end
 
     if autoCloudVials and cloudVialUsesLeft == 0 and now >= cloudVialCycleAt then
         cloudVialUsesLeft = 3
@@ -9932,7 +9950,7 @@ function runExtras()
     local cloudVialDue = autoCloudVials and cloudVialUsesLeft > 0 and now >= cloudVialNextUseAt
     local jellySeconds = autoJellybeans and jellyBeanSecondsLeft() or nil
     local jellyDue = jellySeconds and jellySeconds > 0 and jellySeconds <= 15 and now >= jellyBeanNextAt
-    if not stingerDue and not cloudVialDue and not jellyDue and not magicBeanDue then return end
+    if not stingerDue and not cloudVialDue and not jellyDue then return end
 
     local events = game:GetService("ReplicatedStorage"):FindFirstChild("Events")
     local command = events and events:FindFirstChild("PlayerActivesCommand")
@@ -9972,14 +9990,6 @@ function runExtras()
         jellyBeanNextAt = now + (ok and 30 or 5)
         if not ok then
             diagnosticLog("auto-jellybean-error", "Auto Jellybeans | " .. tostring(err), 10)
-        end
-    end
-    if magicBeanDue then
-        local ok, err = pcall(function()
-            command:FireServer({ Name = "Magic Bean" })
-        end)
-        if not ok then
-            diagnosticLog("auto-magic-bean-error", "Auto Magic Bean | " .. tostring(err), 10)
         end
     end
 end
@@ -10529,8 +10539,42 @@ function runFarmActions(humanoid, root)
     return false
 end
 
+function holdMagicBeanMode(humanoid, root)
+    if magicBeanHeldRoot ~= root then
+        if magicBeanHeldRoot then releaseTravel(magicBeanHeldRoot) end
+        releaseTravel(root)
+        preciseClearMotion()
+        farmPath = nil
+        farmPathQueue = nil
+        returnFieldTarget = nil
+        returnFieldName = nil
+        if convertingHome then
+            -- Stop a conversion started by this script before holding at the current spot.
+            if convertMaking and hiveMakeCommand then
+                pcall(function() hiveMakeCommand:FireServer("ToggleHoneyMaking") end)
+            end
+            convertingHome = false
+            convertMaking = false
+            hiveMakeCommand = nil
+            convertHoldUntil = nil
+        end
+        xflameCamp = false
+        xflameCampUntil = 0
+        clearFace(humanoid)
+        humanoid:MoveTo(root.Position)
+        root.AssemblyLinearVelocity = Vector3.zero
+        root.AssemblyAngularVelocity = Vector3.zero
+        magicBeanHeldRoot = root
+    end
+    root.Anchored = true
+end
+
 function farmDecision(humanoid, root)
     preciseStraight = false
+    if magicBeanHeldRoot and (not autoMagicBean or stopEverything or not autoFarm) then
+        releaseTravel(magicBeanHeldRoot)
+        magicBeanHeldRoot = nil
+    end
     local function releaseStandForPriority()
         if preciseFarm and preciseFarm.standTarget then
             preciseReleaseStand()
@@ -10550,6 +10594,11 @@ function farmDecision(humanoid, root)
     end
     if not humanoid or not root or not root.Parent then
         explainDecision("No movement", "character humanoid or root is unavailable")
+        return
+    end
+    if autoMagicBean then
+        holdMagicBeanMode(humanoid, root)
+        explainDecision("Magic Bean", "standing still and placing only Magic Beans every 5.1 seconds")
         return
     end
     preciseObservePendingGreen()
@@ -10789,7 +10838,7 @@ tokenHubConnect(RunService.Heartbeat, function(delta)
         end
     end
     perfMeasure("farm", farmStarted)
-    if not travelThisFrame and not preciseWalkingThisFrame and not convertingHome then
+    if not travelThisFrame and not preciseWalkingThisFrame and not convertingHome and not magicBeanHeldRoot then
         local _, idleRoot = getCharacter()
         if idleRoot and (travelGoal or typeof(travelTween) == "Instance" or idleRoot.Anchored or travelNoclip) then
             releaseTravel(idleRoot)
