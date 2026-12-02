@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#101821">
+<title>Vicious Session Stats</title>
+<style>
+:root{color-scheme:dark;--bg:#0b1118;--panel:#141e29;--panel2:#1a2734;--line:#29394a;--text:#eef5fb;--muted:#9dafbf;--blue:#73b7ff;--green:#77ddb0;--red:#ff8989}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 15% 0,#183149 0,transparent 38%),var(--bg);color:var(--text);font:15px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+main{width:min(940px,100%);margin:auto;padding:22px 16px 42px}.top{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:18px}.brand{display:flex;align-items:center;gap:12px}.mark{width:42px;height:42px;border-radius:13px;background:linear-gradient(145deg,#418be7,#71d9c0);display:grid;place-items:center;font-weight:900;color:#07121c;font-size:20px}.brand h1{font-size:19px;margin:0}.sub{color:var(--muted);font-size:13px}.actions{display:flex;gap:8px;flex-wrap:wrap}button{border:1px solid #3b5268;background:#23374a;color:var(--text);padding:10px 14px;border-radius:10px;font:inherit;font-weight:650;cursor:pointer}button.primary{background:#397fd0;border-color:#5596e3}button:disabled{opacity:.6;cursor:wait}.status{border:1px solid var(--line);background:#111a23;border-radius:12px;padding:11px 14px;margin-bottom:14px;color:var(--muted);font-size:13px}.status.ok{color:var(--green)}.status.bad{color:var(--red)}
+.grid{display:grid;grid-template-columns:repeat(4,1fr);gap:11px}.card,.panel{background:linear-gradient(160deg,var(--panel),#111923);border:1px solid var(--line);border-radius:15px}.card{padding:15px;min-height:100px}.label{font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.06em}.value{font-size:27px;font-weight:750;margin-top:5px}.unit{font-size:12px;color:var(--muted);font-weight:500}.panel{padding:16px;margin-top:13px}.panel h2{font-size:15px;margin:0 0 12px}.sectionhead{display:flex;align-items:center;justify-content:space-between;gap:8px}.tablewrap{overflow-x:auto}table{border-collapse:collapse;width:100%;min-width:400px}th,td{text-align:right;padding:9px 8px;border-bottom:1px solid #243241;font-variant-numeric:tabular-nums}th:first-child,td:first-child{text-align:left}th{font-size:12px;color:var(--muted);font-weight:600}tr:last-child td{border:0}.empty{color:var(--muted);padding:12px 0}.config{display:grid;grid-template-columns:1fr 1fr;gap:11px}.field{display:flex;flex-direction:column;gap:5px}.field.full{grid-column:1/-1}.field label{font-size:12px;color:var(--muted)}input{width:100%;background:#0e161f;color:var(--text);border:1px solid #34485b;border-radius:9px;padding:10px 11px;font:inherit;min-width:0}input:focus{outline:2px solid #428bd5;border-color:transparent}.help{font-size:12px;color:var(--muted);margin:9px 0 0}.foot{color:var(--muted);font-size:12px;text-align:center;margin-top:18px}
+@media(max-width:660px){main{padding:16px 12px 28px}.top{align-items:flex-start}.grid{grid-template-columns:repeat(2,1fr);gap:9px}.card{min-height:88px;padding:12px}.value{font-size:23px}.panel{padding:13px}.config{grid-template-columns:1fr}.field.full{grid-column:auto}.actions button{padding:9px 11px}.brand h1{font-size:17px}}
+</style>
+</head>
+<body>
+<main>
+<header class="top">
+  <div class="brand"><div class="mark">V</div><div><h1>Vicious Session Stats</h1><div class="sub" id="accountLabel">Waiting for session data</div></div></div>
+  <div class="actions"><button id="refresh" class="primary">Refresh stats</button><button id="settingsToggle">Connection</button></div>
+</header>
+<div class="status" id="status" role="status">Add your Upstash connection details, then refresh.</div>
+
+<section class="grid" aria-label="Session summary">
+  <article class="card"><div class="label">Session uptime</div><div class="value" id="uptime">—</div></article>
+  <article class="card"><div class="label">Vicious kills</div><div class="value" id="kills">—</div></article>
+  <article class="card"><div class="label">Stingers earned</div><div class="value" id="stingers">—</div></article>
+  <article class="card"><div class="label">Stingers / hour</div><div class="value" id="perHour">—</div></article>
+  <article class="card"><div class="label">Called to</div><div class="value" id="calls">—</div></article>
+  <article class="card"><div class="label">If all calls were killed</div><div class="value" id="potential">—</div></article>
+  <article class="card"><div class="label">Potential stingers / hour</div><div class="value" id="potentialHour">—</div></article>
+  <article class="card"><div class="label">Last update</div><div class="value" id="updated" style="font-size:17px">—</div></article>
+</section>
+
+<section class="panel">
+  <div class="sectionhead"><h2>Kills by level</h2><span class="sub">normal and gifted</span></div>
+  <div class="tablewrap"><table><thead><tr><th>Level</th><th>Normal</th><th>Gifted</th><th>Total</th></tr></thead><tbody id="killRows"><tr><td colspan="4" class="empty">No session data loaded.</td></tr></tbody></table></div>
+</section>
+<section class="panel">
+  <div class="sectionhead"><h2>Calls by level</h2><span class="sub">normal and gifted</span></div>
+  <div class="tablewrap"><table><thead><tr><th>Level</th><th>Normal</th><th>Gifted</th><th>Potential stingers</th></tr></thead><tbody id="callRows"><tr><td colspan="4" class="empty">No session data loaded.</td></tr></tbody></table></div>
+</section>
+
+<section class="panel" id="connectionPanel">
+  <h2>Connect to your stats</h2>
+  <div class="config">
+    <div class="field full"><label for="restUrl">Upstash REST URL</label><input id="restUrl" inputmode="url" placeholder="https://your-database.upstash.io"></div>
+    <div class="field full"><label for="statsKey">Stats key in Redis</label><input id="statsKey" placeholder="For example: vhive_stats_main"></div>
+    <div class="field full"><label for="restToken">Upstash REST token</label><input id="restToken" type="password" autocomplete="off" placeholder="Paste token (kept in this tab only)"></div>
+  </div>
+  <div class="actions" style="margin-top:11px"><button id="saveConfig">Save URL and key on this device</button><button id="forgetToken">Clear token</button></div>
+  <p class="help">The token is used by this page to read one Redis key. It is not included in this repository and is kept only in this browser tab. Anyone who can use a valid token may access the database permissions that token grants.</p>
+</section>
+<p class="foot">This page reads session data only. It does not send or change game data.</p>
+</main>
+<script>
+(() => {
+  "use strict";
+  const $ = (id) => document.getElementById(id);
+  const levelReward = (level, gifted) => {
+    if (gifted) return level <= 3 ? 6 : level <= 6 ? 9 : level <= 9 ? 12 : 15;
+    return level <= 3 ? 1 : level <= 6 ? 2 : level <= 9 ? 3 : 4;
+  };
+  const readCount = (obj, level) => {
+    const n = Number(obj && (obj[String(level)] ?? obj[level]) || 0);
+    return Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
+  };
+  const totalCounts = (group) => {
+    let n = 0;
+    for (let level = 1; level <= 12; level++) n += readCount(group, level);
+    return n;
+  };
+  const sumRewards = (group) => {
+    let n = 0;
+    for (let level = 1; level <= 12; level++) n += readCount(group, level) * levelReward(level, group === (window.__unused));
+    return n;
+  };
+  function rewardTotal(dataGroup) {
+    let total = 0;
+    for (let level = 1; level <= 12; level++) {
+      total += readCount(dataGroup && dataGroup.normal, level) * levelReward(level, false);
+      total += readCount(dataGroup && dataGroup.gifted, level) * levelReward(level, true);
+    }
+    return total;
+  }
+  function unwrap(value) {
+    let out = value;
+    for (let i = 0; i < 3; i++) {
+      if (typeof out === "string") { try { out = JSON.parse(out); } catch (_) { break; } }
+      else if (out && typeof out === "object" && Object.prototype.hasOwnProperty.call(out, "result")) out = out.result;
+      else break;
+    }
+    return out;
+  }
+  function setStatus(message, kind) {
+    const el = $("status"); el.textContent = message; el.className = "status" + (kind ? " " + kind : "");
+  }
+  function fmtTime(seconds) {
+    seconds = Math.max(0, Math.floor(Number(seconds) || 0));
+    const d = Math.floor(seconds / 86400), h = Math.floor(seconds % 86400 / 3600), m = Math.floor(seconds % 3600 / 60);
+    return d ? d + "d " + h + "h" : h ? h + "h " + m + "m" : m + "m";
+  }
+  function render(data) {
+    if (!data || typeof data !== "object") throw new Error("The stats key is empty or is not a JSON object.");
+    const kills = data.kills || {};
+    const calls = data.calls || {};
+    const normalKills = kills.normal || {}, giftedKills = kills.gifted || {};
+    const normalCalls = calls.normal || {}, giftedCalls = calls.gifted || {};
+    const totalKills = totalCounts(normalKills) + totalCounts(giftedKills);
+    const totalCalls = totalCounts(normalCalls) + totalCounts(giftedCalls);
+    const earned = rewardTotal(kills);
+    const calledPotential = rewardTotal(calls);
+    const uptime = Number(data.uptimeSeconds || 0);
+    const actualRate = uptime > 0 ? earned * 3600 / uptime : 0;
+    const potentialRate = uptime > 0 ? calledPotential * 3600 / uptime : 0;
+    $("accountLabel").textContent = data.account ? "Account: " + String(data.account) : "Main account session";
+    $("uptime").textContent = fmtTime(uptime);
+    $("kills").textContent = String(totalKills);
+    $("stingers").textContent = String(earned);
+    $("perHour").textContent = actualRate.toFixed(1);
+    $("calls").textContent = String(totalCalls);
+    $("potential").textContent = String(calledPotential);
+    $("potentialHour").textContent = potentialRate.toFixed(1);
+    const updated = Number(data.updatedAt || 0);
+    $("updated").textContent = updated ? new Date(updated > 1e12 ? updated : updated * 1000).toLocaleTimeString([], {hour:"numeric",minute:"2-digit"}) : "—";
+    const kbody = $("killRows"), cbody = $("callRows");
+    const rows = [];
+    for (let level = 1; level <= 12; level++) {
+      const n = readCount(normalKills, level), g = readCount(giftedKills, level);
+      if (n || g) rows.push("<tr><td>Level " + level + "</td><td>" + n + "</td><td>" + g + "</td><td>" + (n + g) + "</td></tr>");
+    }
+    kbody.innerHTML = rows.length ? rows.join("") : '<tr><td colspan="4" class="empty">No vicious kills recorded yet.</td></tr>';
+    const crows = [];
+    for (let level = 1; level <= 12; level++) {
+      const n = readCount(normalCalls, level), g = readCount(giftedCalls, level);
+      if (n || g) crows.push("<tr><td>Level " + level + "</td><td>" + n + "</td><td>" + g + "</td><td>" + (n * levelReward(level,false) + g * levelReward(level,true)) + "</td></tr>");
+    }
+    cbody.innerHTML = crows.length ? crows.join("") : '<tr><td colspan="4" class="empty">No calls recorded yet.</td></tr>';
+  }
+  function loadConfig() {
+    try {
+      const c = JSON.parse(localStorage.getItem("viciousDashboardConfig") || "{}");
+      $("restUrl").value = c.url || "";
+      $("statsKey").value = c.key || "";
+    } catch (_) {}
+  }
+  $("saveConfig").addEventListener("click", () => {
+    const url = $("restUrl").value.trim().replace(/\/$/, ""), key = $("statsKey").value.trim();
+    localStorage.setItem("viciousDashboardConfig", JSON.stringify({url, key}));
+    setStatus("URL and stats key saved on this device. Paste the token in this tab, then refresh.", "");
+  });
+  $("forgetToken").addEventListener("click", () => { sessionStorage.removeItem("viciousDashboardToken"); $("restToken").value = ""; setStatus("The token was cleared from this tab.", ""); });
+  $("settingsToggle").addEventListener("click", () => $("connectionPanel").scrollIntoView({behavior:"smooth",block:"start"}));
+  $("refresh").addEventListener("click", async () => {
+    const btn = $("refresh");
+    const url = $("restUrl").value.trim().replace(/\/$/, "");
+    const key = $("statsKey").value.trim();
+    const token = $("restToken").value.trim() || sessionStorage.getItem("viciousDashboardToken") || "";
+    if (!url || !key || !token) { setStatus("Enter the Upstash URL, stats key, and token first.", "bad"); return; }
+    if (!/^https:\/\//i.test(url)) { setStatus("The Upstash URL must start with https://.", "bad"); return; }
+    sessionStorage.setItem("viciousDashboardToken", token);
+    btn.disabled = true; btn.textContent = "Loading…"; setStatus("Reading the stats key from Upstash…", "");
+    try {
+      const response = await fetch(url + "/get/" + encodeURIComponent(key), {headers: {Authorization: "Bearer " + token}, cache:"no-store"});
+      const body = await response.text();
+      if (!response.ok) throw new Error("Upstash returned HTTP " + response.status + (body ? ": " + body.slice(0,160) : ""));
+      let parsed;
+      try { parsed = JSON.parse(body); } catch (_) { throw new Error("Upstash returned a non-JSON response."); }
+      const data = unwrap(parsed);
+      render(data);
+      setStatus("Connected. Stats refreshed " + new Date().toLocaleTimeString([], {hour:"numeric",minute:"2-digit"}) + ".", "ok");
+    } catch (e) {
+      setStatus("Could not load stats: " + (e && e.message ? e.message : String(e)), "bad");
+    } finally { btn.disabled = false; btn.textContent = "Refresh stats"; }
+  });
+  $("restToken").addEventListener("input", () => sessionStorage.setItem("viciousDashboardToken", $("restToken").value.trim()));
+  $("restToken").value = sessionStorage.getItem("viciousDashboardToken") || "";
+  loadConfig();
+})();
+</script>
+</body>
+</html>
