@@ -70,11 +70,6 @@ main{width:min(940px,100%);margin:auto;padding:22px 16px 42px}.top{display:flex;
     for (let level = 1; level <= 12; level++) n += readCount(group, level);
     return n;
   };
-  const sumRewards = (group) => {
-    let n = 0;
-    for (let level = 1; level <= 12; level++) n += readCount(group, level) * levelReward(level, group === (window.__unused));
-    return n;
-  };
   function rewardTotal(dataGroup) {
     let total = 0;
     for (let level = 1; level <= 12; level++) {
