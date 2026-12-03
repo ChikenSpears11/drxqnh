@@ -44,3 +44,6 @@ Counts are cumulative for one main-account session. The page calculates actual a
 ## Privacy note
 
 The website code is public. The token is entered by the viewer and is not embedded in the page source or repository. The browser sends it directly to the configured Upstash REST endpoint to read the stats key. Avoid sharing a token with write access if a read-only token is available.
+
+
+The dashboard also reads the existing script presence hash to show searcher usernames. Enter the same room code configured in the script (default: `drxqnh`). It considers an alt active if its presence heartbeat is no more than 90 seconds old. Each manual dashboard refresh reads the stats key and the presence hash, so it makes two Upstash read commands. Searcher presence comes from the existing script heartbeat; no separate roster upload is required.
