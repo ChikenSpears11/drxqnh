@@ -19,7 +19,10 @@ main{width:min(940px,100%);margin:auto;padding:22px 16px 42px}.top{display:flex;
   <div class="brand"><div class="mark">V</div><div><h1>Vicious Session Stats</h1><div class="sub" id="accountLabel">Waiting for session data</div></div></div>
   <div class="actions"><button id="refresh" class="primary">Refresh stats</button><button id="settingsToggle">Connection</button></div>
 </header>
-<div class="status" id="status" role="status">Add your Upstash connection details, then refresh.</div>
+<div class="status" id="status" role="status">Enter the room code and refresh. The first visit also needs a one-time Upstash connection.</div>
+<section class="panel" style="margin-top:0;margin-bottom:13px">
+  <div class="field"><label for="roomCode">Room code</label><input id="roomCode" placeholder="drxqnh"></div>
+</section>
 
 <section class="grid" aria-label="Session summary">
   <article class="card"><div class="label">Session uptime</div><div class="value" id="uptime">—</div></article>
@@ -51,11 +54,12 @@ main{width:min(940px,100%);margin:auto;padding:22px 16px 42px}.top{display:flex;
   <div class="config">
     <div class="field full"><label for="restUrl">Upstash REST URL</label><input id="restUrl" inputmode="url" placeholder="https://your-database.upstash.io"></div>
     <div class="field full"><label for="statsKey">Stats key in Redis</label><input id="statsKey" placeholder="For example: vhive_stats_main"></div>
-    <div class="field full"><label for="roomCode">Room code from the script</label><input id="roomCode" placeholder="drxqnh"></div>
-    <div class="field full"><label for="restToken">Upstash REST token</label><input id="restToken" type="password" autocomplete="off" placeholder="Paste token (kept in this tab only)"></div>
+    
+    <div class="field full"><label for="restToken">Upstash REST token</label><input id="restToken" type="password" autocomplete="off" placeholder="Paste your token once"></div>
+    <label class="field full"><span><input id="rememberToken" type="checkbox" style="width:auto;margin-right:8px">Remember token on this device</span></label>
   </div>
-  <div class="actions" style="margin-top:11px"><button id="saveConfig">Save URL and key on this device</button><button id="forgetToken">Clear token</button></div>
-  <p class="help">The token is used by this page to read one Redis key. It is not included in this repository and is kept only in this browser tab. Anyone who can use a valid token may access the database permissions that token grants.</p>
+  <div class="actions" style="margin-top:11px"><button id="saveConfig">Save connection</button><button id="forgetToken">Clear token</button></div>
+  <p class="help">The token is never added to GitHub. If you choose “Remember token,” this browser saves it on this device so future visits need only the room code. Anyone with access to this browser profile can use that token.</p>
 </section>
 <p class="foot">This page reads session data only. It does not send or change game data.</p>
 </main>
@@ -184,23 +188,41 @@ main{width:min(940px,100%);margin:auto;padding:22px 16px 42px}.top{display:flex;
   function loadConfig() {
     try {
       const c = JSON.parse(localStorage.getItem("viciousDashboardConfig") || "{}");
-      $("restUrl").value = c.url || "";
-      $("statsKey").value = c.key || "";\n      $("roomCode").value = c.room || "drxqnh";
+      $("restUrl").value = c.url || "https://grateful-boar-219745.upstash.io";
+      $("statsKey").value = c.key || "vhive_stats_main";
+      $("roomCode").value = c.room || "drxqnh";
     } catch (_) {}
   }
   $("saveConfig").addEventListener("click", () => {
-    const url = $("restUrl").value.trim().replace(/\/$/, ""), key = $("statsKey").value.trim(), room = $("roomCode").value.trim();
+    const url = $("restUrl").value.trim().replace(/\/$/, "");
+    const key = $("statsKey").value.trim();
+    const room = $("roomCode").value.trim();
+    const token = $("restToken").value.trim();
     localStorage.setItem("viciousDashboardConfig", JSON.stringify({url, key, room}));
-    setStatus("URL and stats key saved on this device. Paste the token in this tab, then refresh.", "");
+    if (token && $("rememberToken").checked) localStorage.setItem("viciousDashboardSavedToken", token);
+    else localStorage.removeItem("viciousDashboardSavedToken");
+    if (token) sessionStorage.setItem("viciousDashboardToken", token);
+    $("connectionPanel").hidden = Boolean(token);
+    setStatus(token ? "Connection saved on this device. Enter the room code and refresh." : "URL and key saved. Enter your token to refresh.", "");
   });
-  $("forgetToken").addEventListener("click", () => { sessionStorage.removeItem("viciousDashboardToken"); $("restToken").value = ""; setStatus("The token was cleared from this tab.", ""); });
-  $("settingsToggle").addEventListener("click", () => $("connectionPanel").scrollIntoView({behavior:"smooth",block:"start"}));
+  $("forgetToken").addEventListener("click", () => {
+    sessionStorage.removeItem("viciousDashboardToken");
+    localStorage.removeItem("viciousDashboardSavedToken");
+    $("restToken").value = "";
+    $("rememberToken").checked = false;
+    $("connectionPanel").hidden = false;
+    setStatus("The saved token was cleared from this device.", "");
+  });
+  $("settingsToggle").addEventListener("click", () => {
+    $("connectionPanel").hidden = !$("connectionPanel").hidden;
+    if (!$("connectionPanel").hidden) $("connectionPanel").scrollIntoView({behavior:"smooth",block:"start"});
+  });
   $("refresh").addEventListener("click", async () => {
     const btn = $("refresh");
     const url = $("restUrl").value.trim().replace(/\/$/, "");
     const key = $("statsKey").value.trim();
     const room = $("roomCode").value.trim().replace(/[^A-Za-z0-9_-]/g, "");
-    const token = $("restToken").value.trim() || sessionStorage.getItem("viciousDashboardToken") || "";
+    const token = $("restToken").value.trim() || sessionStorage.getItem("viciousDashboardToken") || localStorage.getItem("viciousDashboardSavedToken") || "";
     if (!url || !key || !room || !token) { setStatus("Enter the Upstash URL, stats key, room code, and token first.", "bad"); return; }
     if (!/^https:\/\//i.test(url)) { setStatus("The Upstash URL must start with https://.", "bad"); return; }
     sessionStorage.setItem("viciousDashboardToken", token);
@@ -232,8 +254,10 @@ main{width:min(940px,100%);margin:auto;padding:22px 16px 42px}.top{display:flex;
     }
   });
   $("restToken").addEventListener("input", () => sessionStorage.setItem("viciousDashboardToken", $("restToken").value.trim()));
-  $("restToken").value = sessionStorage.getItem("viciousDashboardToken") || "";
+  $("restToken").value = sessionStorage.getItem("viciousDashboardToken") || localStorage.getItem("viciousDashboardSavedToken") || "";
+  $("rememberToken").checked = Boolean(localStorage.getItem("viciousDashboardSavedToken"));
   loadConfig();
+  $("connectionPanel").hidden = Boolean($("restToken").value);
 })();
 </script>
 </body>
