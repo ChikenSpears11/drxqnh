@@ -33,6 +33,11 @@ main{width:min(940px,100%);margin:auto;padding:22px 16px 42px}.top{display:flex;
 </section>
 
 <section class="panel">
+  <div class="sectionhead"><h2>Active searchers</h2><span class="sub" id="searcherCount">Not refreshed</span></div>
+  <div id="searcherNames" class="empty">Refresh to see accounts active in the selected room.</div>
+  <p class="help">An account is shown as active if its script checked in within the last 90 seconds.</p>
+</section>
+<section class="panel">
   <div class="sectionhead"><h2>Kills by level</h2><span class="sub">normal and gifted</span></div>
   <div class="tablewrap"><table><thead><tr><th>Level</th><th>Normal</th><th>Gifted</th><th>Total</th></tr></thead><tbody id="killRows"><tr><td colspan="4" class="empty">No session data loaded.</td></tr></tbody></table></div>
 </section>
@@ -46,6 +51,7 @@ main{width:min(940px,100%);margin:auto;padding:22px 16px 42px}.top{display:flex;
   <div class="config">
     <div class="field full"><label for="restUrl">Upstash REST URL</label><input id="restUrl" inputmode="url" placeholder="https://your-database.upstash.io"></div>
     <div class="field full"><label for="statsKey">Stats key in Redis</label><input id="statsKey" placeholder="For example: vhive_stats_main"></div>
+    <div class="field full"><label for="roomCode">Room code from the script</label><input id="roomCode" placeholder="drxqnh"></div>
     <div class="field full"><label for="restToken">Upstash REST token</label><input id="restToken" type="password" autocomplete="off" placeholder="Paste token (kept in this tab only)"></div>
   </div>
   <div class="actions" style="margin-top:11px"><button id="saveConfig">Save URL and key on this device</button><button id="forgetToken">Clear token</button></div>
@@ -132,16 +138,59 @@ main{width:min(940px,100%);margin:auto;padding:22px 16px 42px}.top{display:flex;
     }
     cbody.innerHTML = crows.length ? crows.join("") : '<tr><td colspan="4" class="empty">No calls recorded yet.</td></tr>';
   }
+  async function getUpstash(url, command, key, token) {
+    const response = await fetch(url + "/" + command + "/" + encodeURIComponent(key), {
+      headers: {Authorization: "Bearer " + token}, cache: "no-store"
+    });
+    const body = await response.text();
+    if (!response.ok) throw new Error("Upstash HTTP " + response.status + (body ? ": " + body.slice(0, 140) : ""));
+    let parsed;
+    try { parsed = JSON.parse(body); } catch (_) { throw new Error("Upstash returned non-JSON data."); }
+    if (parsed && parsed.error) throw new Error("Upstash error: " + String(parsed.error));
+    return unwrap(parsed);
+  }
+  function renderSearchers(raw) {
+    const values = unwrap(raw);
+    const entries = [];
+    if (Array.isArray(values)) {
+      if (values.length % 2 !== 0) throw new Error("The presence hash has malformed field/value pairs.");
+      for (let i = 0; i < values.length; i += 2) entries.push([values[i], values[i + 1]]);
+    } else if (values && typeof values === "object") {
+      for (const pair of Object.entries(values)) entries.push(pair);
+    } else {
+      throw new Error("The presence response is not a hash.");
+    }
+    const now = Math.floor(Date.now() / 1000);
+    const active = new Map();
+    for (const [field, rawEntry] of entries) {
+      let item;
+      try { item = typeof rawEntry === "string" ? JSON.parse(rawEntry) : rawEntry; } catch (_) { continue; }
+      if (!item || typeof item !== "object" || item.main === true || typeof item.name !== "string") continue;
+      const at = Number(item.at);
+      if (!Number.isFinite(at) || now - at < -5 || now - at > 90) continue;
+      if (typeof item.job !== "string" || !item.job) continue;
+      active.set(item.name.toLowerCase(), item.name);
+    }
+    const names = [...active.values()].sort((a,b) => a.localeCompare(b));
+    $("searcherCount").textContent = names.length + (names.length === 1 ? " active account" : " active accounts");
+    $("searcherNames").textContent = names.length ? names.join(", ") : "No searcher accounts checked in during the last 90 seconds.";
+    $("searcherNames").className = names.length ? "" : "empty";
+  }
+  function showSearcherError(error) {
+    $("searcherCount").textContent = "Unavailable";
+    $("searcherNames").textContent = "Could not read searcher status: " + (error && error.message ? error.message : String(error));
+    $("searcherNames").className = "empty";
+  }
   function loadConfig() {
     try {
       const c = JSON.parse(localStorage.getItem("viciousDashboardConfig") || "{}");
       $("restUrl").value = c.url || "";
-      $("statsKey").value = c.key || "";
+      $("statsKey").value = c.key || "";\n      $("roomCode").value = c.room || "drxqnh";
     } catch (_) {}
   }
   $("saveConfig").addEventListener("click", () => {
-    const url = $("restUrl").value.trim().replace(/\/$/, ""), key = $("statsKey").value.trim();
-    localStorage.setItem("viciousDashboardConfig", JSON.stringify({url, key}));
+    const url = $("restUrl").value.trim().replace(/\/$/, ""), key = $("statsKey").value.trim(), room = $("roomCode").value.trim();
+    localStorage.setItem("viciousDashboardConfig", JSON.stringify({url, key, room}));
     setStatus("URL and stats key saved on this device. Paste the token in this tab, then refresh.", "");
   });
   $("forgetToken").addEventListener("click", () => { sessionStorage.removeItem("viciousDashboardToken"); $("restToken").value = ""; setStatus("The token was cleared from this tab.", ""); });
@@ -150,23 +199,37 @@ main{width:min(940px,100%);margin:auto;padding:22px 16px 42px}.top{display:flex;
     const btn = $("refresh");
     const url = $("restUrl").value.trim().replace(/\/$/, "");
     const key = $("statsKey").value.trim();
+    const room = $("roomCode").value.trim().replace(/[^A-Za-z0-9_-]/g, "");
     const token = $("restToken").value.trim() || sessionStorage.getItem("viciousDashboardToken") || "";
-    if (!url || !key || !token) { setStatus("Enter the Upstash URL, stats key, and token first.", "bad"); return; }
+    if (!url || !key || !room || !token) { setStatus("Enter the Upstash URL, stats key, room code, and token first.", "bad"); return; }
     if (!/^https:\/\//i.test(url)) { setStatus("The Upstash URL must start with https://.", "bad"); return; }
     sessionStorage.setItem("viciousDashboardToken", token);
-    btn.disabled = true; btn.textContent = "Loading…"; setStatus("Reading the stats key from Upstash…", "");
+    btn.disabled = true; btn.textContent = "Loading…"; setStatus("Reading session stats and searcher status…", "");
+    const presenceKey = "vhive_" + room + "_presence_v2";
     try {
-      const response = await fetch(url + "/get/" + encodeURIComponent(key), {headers: {Authorization: "Bearer " + token}, cache:"no-store"});
-      const body = await response.text();
-      if (!response.ok) throw new Error("Upstash returned HTTP " + response.status + (body ? ": " + body.slice(0,160) : ""));
-      let parsed;
-      try { parsed = JSON.parse(body); } catch (_) { throw new Error("Upstash returned a non-JSON response."); }
-      const data = unwrap(parsed);
-      render(data);
-      setStatus("Connected. Stats refreshed " + new Date().toLocaleTimeString([], {hour:"numeric",minute:"2-digit"}) + ".", "ok");
+      const results = await Promise.allSettled([
+        getUpstash(url, "get", key, token),
+        getUpstash(url, "hgetall", presenceKey, token)
+      ]);
+      const problems = [];
+      if (results[0].status === "fulfilled") {
+        try { render(results[0].value); }
+        catch (e) { problems.push("Stats: " + (e.message || String(e))); }
+      } else problems.push("Stats: " + (results[0].reason && results[0].reason.message || String(results[0].reason)));
+      if (results[1].status === "fulfilled") {
+        try { renderSearchers(results[1].value); }
+        catch (e) { showSearcherError(e); problems.push("Searchers: " + (e.message || String(e))); }
+      } else {
+        showSearcherError(results[1].reason);
+        problems.push("Searchers: " + (results[1].reason && results[1].reason.message || String(results[1].reason)));
+      }
+      if (problems.length) setStatus("Some dashboard data could not be refreshed. " + problems.join(" "), "bad");
+      else setStatus("Connected. Stats and searcher status refreshed " + new Date().toLocaleTimeString([], {hour:"numeric",minute:"2-digit"}) + ".", "ok");
     } catch (e) {
-      setStatus("Could not load stats: " + (e && e.message ? e.message : String(e)), "bad");
-    } finally { btn.disabled = false; btn.textContent = "Refresh stats"; }
+      setStatus("Could not refresh the dashboard: " + (e.message || String(e)), "bad");
+    } finally {
+      btn.disabled = false; btn.textContent = "Refresh stats";
+    }
   });
   $("restToken").addEventListener("input", () => sessionStorage.setItem("viciousDashboardToken", $("restToken").value.trim()));
   $("restToken").value = sessionStorage.getItem("viciousDashboardToken") || "";
