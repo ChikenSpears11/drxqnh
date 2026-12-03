@@ -4,7 +4,7 @@ A static, mobile-friendly GitHub Pages dashboard for reading the main account's 
 
 ## Current state
 
-The dashboard is ready, but it will show data only after the Roblox script writes the agreed JSON payload to the configured Redis key. The script integration is intentionally a separate follow-up.
+The local main-account script writes session stats to the `vhive_stats_main` key. Searcher scripts write presence records to the room-specific presence hash.
 
 ## Publish with GitHub Pages
 
@@ -16,9 +16,9 @@ The dashboard is ready, but it will show data only after the Roblox script write
 
 ## Open on your phone
 
-Open the Pages URL, enter the Upstash REST URL, a stats key, and the REST token, then press **Refresh stats**. The URL and key can be saved in that browser. The token stays only in the current browser tab's session storage and is not committed to GitHub. Use a token with the narrowest permissions supported by your setup.
+On the first visit, enter the Upstash REST token under **Connection**. The page already fills in the current REST URL and `vhive_stats_main` key. Select **Remember token on this device** and save if you want future visits to require only the room code. Enter the room code and press **Refresh stats**. The saved token stays in that browser's local storage; it is never committed to GitHub. Anyone with access to that browser profile could use the saved token. The **Clear token** button removes it.
 
-## Data format expected from the later script integration
+## Data format written by the local main script
 
 Store a JSON object at the stats key:
 
