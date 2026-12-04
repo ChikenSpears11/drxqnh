@@ -33,6 +33,14 @@ end
 local preloadPlayers = game:GetService("Players")
 local preloadPlayer = preloadPlayers.LocalPlayer or preloadPlayers.PlayerAdded:Wait()
 startupStage("player ready: " .. preloadPlayer.Name)
+if string.lower(preloadPlayer.Name) ~= "illchay_chris" then
+    pcall(function()
+        game:GetService("RunService"):Set3dRenderingEnabled(false)
+    end)
+    pcall(function()
+        settings().Rendering.QualityLevel = Enum.QualityLevel.Level01
+    end)
+end
 local afkRunning = true
 local afkConnection = nil
 local lastAfkPulseAt = 0
@@ -83,22 +91,38 @@ local function antiAfkPulse(reason)
     else
         table.insert(errors, "VirtualInput: " .. tostring(inputErr))
     end
+    local managerOk, managerErr = pcall(function()
+        local manager = game:GetService("VirtualInputManager")
+        local camera = workspace.CurrentCamera
+        local position = camera and camera.ViewportSize * 0.5 or Vector2.new(200, 200)
+        manager:SendMouseMoveEvent(position.X, position.Y, game)
+        manager:SendKeyEvent(true, Enum.KeyCode.LeftShift, false, game)
+        task.wait(0.05)
+        manager:SendKeyEvent(false, Enum.KeyCode.LeftShift, false, game)
+    end)
+    if managerOk then
+        succeeded = true
+    else
+        table.insert(errors, "VirtualInputManager: " .. tostring(managerErr))
+    end
     if not succeeded and os.clock() - lastAfkWarningAt >= 60 then
         lastAfkWarningAt = os.clock()
         warn("[Vichop] Anti-AFK input failed (" .. reason .. "): " .. table.concat(errors, "; "))
     end
 end
 afkConnection = preloadPlayer.Idled:Connect(function(idleElapsed)
-    if idleElapsed >= 180 and idleElapsed > lastIdleElapsed
+    if idleElapsed >= 600 and idleElapsed > lastIdleElapsed
         and os.clock() - lastAfkWarningAt >= 60 then
         lastAfkWarningAt = os.clock()
+        warn("[Vichop] Roblox still reports " .. tostring(math.floor(idleElapsed))
+            .. " seconds idle. The 20 minute idle kick is close.")
     end
     lastIdleElapsed = idleElapsed
     antiAfkPulse("Idled event")
 end)
 local afkTask = task.spawn(function()
     while afkRunning do
-        task.wait(240)
+        task.wait(60)
         if afkRunning then antiAfkPulse("periodic") end
     end
 end)
@@ -112,19 +136,9 @@ local function stopAntiAfk()
 end
 bootEnv.VichopAfkCleanup = stopAntiAfk
 
-local preloadIsSearcher = string.lower(preloadPlayer.Name) ~= "defnotahaxerlo15"
+local preloadIsSearcher = string.lower(preloadPlayer.Name) ~= "illchay_chris"
 local searcherTargetReady = not preloadIsSearcher
-local loadingWarnAt = os.clock()
-if not preloadIsSearcher then
-    startupStage("main: waiting for game load and required objects")
-    while not game:IsLoaded() do
-        task.wait(1)
-        if os.clock() - loadingWarnAt >= 30 then
-            loadingWarnAt = os.clock()
-            startupStage("game load failed: still waiting for game:IsLoaded()")
-        end
-    end
-end
+local mainStartup = { gameReady = preloadIsSearcher, diskScanReady = preloadIsSearcher }
 local function waitForGameChild(parent, name)
     local child = parent:FindFirstChild(name)
     while not child do
@@ -136,27 +150,48 @@ local function waitForGameChild(parent, name)
     return child
 end
 if not preloadIsSearcher then
-    waitForGameChild(preloadPlayer, "PlayerGui")
-    waitForGameChild(workspace, "FlowerZones")
-    waitForGameChild(workspace, "Particles")
-    waitForGameChild(workspace, "Monsters")
-    waitForGameChild(workspace, "Honeycombs")
-    local characterWarnAt = os.clock()
-    while true do
-        local current = preloadPlayer.Character
-        if current and current:FindFirstChildOfClass("Humanoid")
-            and current:FindFirstChild("HumanoidRootPart") then
-            break
-        end
-        task.wait(0.25)
-        if os.clock() - characterWarnAt >= 30 then
-            characterWarnAt = os.clock()
-            startupStage("character load failed: waiting for Humanoid and HumanoidRootPart")
-        end
-    end
-    task.wait(5)
-    startupStage("main: required objects and character ready")
+    startupStage("main: game readiness watcher started")
+    task.spawn(function()
+        startupProtected("main game readiness watcher", function()
+            local loadingWarnAt = os.clock()
+            while not game:IsLoaded() do
+                task.wait(0.1)
+                if os.clock() - loadingWarnAt >= 30 then
+                    loadingWarnAt = os.clock()
+                    startupStage("game load failed: still waiting for game:IsLoaded()")
+                end
+            end
+            waitForGameChild(preloadPlayer, "PlayerGui")
+            waitForGameChild(workspace, "FlowerZones")
+            waitForGameChild(workspace, "Particles")
+            waitForGameChild(workspace, "Monsters")
+            waitForGameChild(workspace, "Honeycombs")
+            local characterWarnAt = os.clock()
+            while true do
+                local current = preloadPlayer.Character
+                if current and current:FindFirstChildOfClass("Humanoid")
+                    and current:FindFirstChild("HumanoidRootPart") then
+                    break
+                end
+                task.wait(0.25)
+                if os.clock() - characterWarnAt >= 30 then
+                    characterWarnAt = os.clock()
+                    startupStage("character load failed: waiting for Humanoid and HumanoidRootPart")
+                end
+            end
+            -- Allow the new character and field children to finish replicating.
+            task.wait(0.5)
+            mainStartup.gameReady = true
+            startupStage("main: game and character ready")
+        end)
+    end)
 else
+    pcall(function()
+        game:GetService("RunService"):Set3dRenderingEnabled(false)
+    end)
+    pcall(function()
+        settings().Rendering.QualityLevel = Enum.QualityLevel.Level01
+    end)
     startupStage("searcher: target replication watcher started")
     task.spawn(function()
         startupProtected("target replication watcher", function()
@@ -207,7 +242,7 @@ if UPSTASH_REST_TOKEN == "__UPSTASH_REST_TOKEN__" then
 end
 
 local settings = {
-    mainUsername = "DefNotAHaxerLO15",
+    mainUsername = "Illchay_Chris",
     roomCode = "drxqnh"
 }
 
@@ -225,7 +260,7 @@ local function readSaved()
         end)
         if ok and type(decoded) == "table" then
             settings.mainUsername = tostring(decoded.mainUsername or ""):match("^%s*(.-)%s*$")
-            if settings.mainUsername == "" then settings.mainUsername = "DefNotAHaxerLO15" end
+            if settings.mainUsername == "" then settings.mainUsername = "Illchay_Chris" end
             settings.roomCode = tostring(decoded.roomCode or "")
         elseif ok then
             startupStage("settings file was not an object; using defaults")
@@ -244,7 +279,7 @@ local function writeSaved()
 end
 
 readSaved()
-settings.mainUsername = "DefNotAHaxerLO15"
+settings.mainUsername = "Illchay_Chris"
 startupStage("configuration loaded")
 
 local startupState = {}
@@ -408,7 +443,7 @@ end
 local pendingOk, pendingRaw = startupProtected("pending call setting", function()
     return TeleportService:GetTeleportSetting("VichopPendingCall")
 end)
-if string.lower(player.Name) == "defnotahaxerlo15" and pendingOk and typeof(pendingRaw) == "string" then
+if string.lower(player.Name) == "illchay_chris" and pendingOk and typeof(pendingRaw) == "string" then
     local decodedOk, pending = pcall(function() return HttpService:JSONDecode(pendingRaw) end)
     if decodedOk and type(pending) == "table" and pending.job == game.JobId
         and type(pending.id) == "string" and pending.id ~= startupState.sessionStats.lastArrivalId
@@ -465,6 +500,7 @@ startupState.CALL_FRESHNESS_SECONDS = 180
 startupState.POST_HUNT_QUEUE_GRACE = 8
 startupState.VICHOP_MODE = true
 startupState.ALT_HOP_RETRY_INTERVAL = 2
+startupState.ALT_MIN_STAY_SECONDS = 15
 startupState.serverVersionReady = false
 startupState.nextAltScanAt = 0
 
@@ -601,7 +637,7 @@ local function findTarget()
 end
 
 local function isMain()
-    return string.lower(player.Name) == "defnotahaxerlo15"
+    return string.lower(player.Name) == "illchay_chris"
 end
 
 local function noteServerAlert(...)
@@ -1460,14 +1496,31 @@ local function isWarningDisk(inst)
     return inst and inst.ClassName == "Part" and inst.Name == "WarningDisk"
 end
 if isMain() then
-    for _, inst in ipairs(workspace:GetDescendants()) do
-        if isWarningDisk(inst) then startupState.liveWarningDisks[inst] = true end
-    end
     connect(workspace.DescendantAdded, function(inst)
         if isWarningDisk(inst) then startupState.liveWarningDisks[inst] = true end
     end)
     connect(workspace.DescendantRemoving, function(inst)
         startupState.liveWarningDisks[inst] = nil
+    end)
+    -- Index existing disks after the panel is built, so a large workspace cannot
+    -- hold the main's UI behind a synchronous descendant scan.
+    task.spawn(function()
+        while alive and not startupState.uiReady do task.wait(0.1) end
+        if not alive then return end
+        local ok, err = xpcall(function()
+            for index, inst in ipairs(workspace:GetDescendants()) do
+                if not alive then return end
+                if isWarningDisk(inst) and inst.Parent then
+                    startupState.liveWarningDisks[inst] = true
+                end
+                if index % 200 == 0 then task.wait() end
+            end
+        end, startupTraceback)
+        mainStartup.diskScanReady = true
+        if not ok then
+            startupStage("main warning disk scan failed: " .. tostring(err))
+            setStatus("Warning disk scan failed; new attacks will still be tracked.")
+        end
     end)
 end
 
@@ -2393,6 +2446,7 @@ local function runPresenceCycle()
     if startupState.presenceBusy or not alive then
         return
     end
+    if isMain() and not (mainStartup.gameReady and mainStartup.diskScanReady) then return end
     if not isMain() and not searcherTargetReady then return end
     if not isMain() and os.clock() < startupState.nextCoordinationAttempt then return end
     local checkedTarget = not isMain() and findTarget() or nil
@@ -2472,7 +2526,9 @@ local function runPresenceCycle()
             and #Players:GetPlayers() < startupState.SERVER_CAPACITY
             and os.clock() < startupState.testCallHoldUntil)
             or os.clock() < startupState.nextAltHopAllowedAt
-            or os.clock() - startupState.lastAltHopAttempt < startupState.ALT_HOP_RETRY_INTERVAL then
+            or os.clock() - startupState.lastAltHopAttempt < startupState.ALT_HOP_RETRY_INTERVAL
+            or (not mainHere and os.clock() - (startupState.arrivalClock or os.clock())
+                < startupState.ALT_MIN_STAY_SECONDS + (player.UserId % 6) * 2) then
             return
         end
         startupState.presenceBusy = true
@@ -2559,6 +2615,8 @@ local function runPresenceCycle()
     local retryInterval = startupState.VICHOP_MODE and startupState.ALT_HOP_RETRY_INTERVAL or 30
     if not shouldHop or startupState.serverHopInProgress or os.clock() < startupState.nextAltHopAllowedAt
         or os.clock() - startupState.lastAltHopAttempt < retryInterval
+        or (not mainHasJoined and os.clock() - (startupState.arrivalClock or os.clock())
+            < startupState.ALT_MIN_STAY_SECONDS + (player.UserId % 6) * 2)
         or (startupState.phase == "joining" and startupState.teleportStartedAt and os.clock() - startupState.teleportStartedAt < 12) then
         startupState.presenceBusy = false
         return
@@ -2841,6 +2899,13 @@ connect(RunService.Heartbeat, function()
         return
     end
     if isMain() then
+        if not (mainStartup.gameReady and mainStartup.diskScanReady) then
+            setStatus("Loading the game and character. Main will start automatically.")
+            return
+        end
+        if startupState.statusText == "Loading the game and character. Main will start automatically." then
+            setStatus("Main ready. Waiting for a Vicious Bee or alt call.")
+        end
         local localPos, localBee = findViciousBee()
         if localPos then
             startupState.huntSawBee = true
@@ -3225,6 +3290,10 @@ connect(RunService.Heartbeat, function()
         if startupState.serverHopInProgress then
             return
         end
+        if os.clock() - (startupState.lastRenderOffAt or 0) >= 5 then
+            startupState.lastRenderOffAt = os.clock()
+            pcall(function() RunService:Set3dRenderingEnabled(false) end)
+        end
         if not searcherTargetReady then return end
         if os.clock() < startupState.nextAltScanAt then return end
         startupState.nextAltScanAt = os.clock() + 0.2
@@ -3359,26 +3428,34 @@ uiRoot = gui
 
 local uiTheme = {
     purple = Color3.fromRGB(56, 16, 120),
-    purpleHover = Color3.fromRGB(70, 27, 138),
     window = Color3.fromRGB(25, 25, 25),
     section = Color3.fromRGB(34, 34, 34),
     input = Color3.fromRGB(41, 41, 41),
     text = Color3.fromRGB(255, 255, 255),
-    body = Color3.fromRGB(205, 205, 205),
-    muted = Color3.fromRGB(160, 160, 160),
-    font = Font.new("rbxasset://fonts/families/Montserrat.json", Enum.FontWeight.Regular),
+    body = Color3.fromRGB(255, 255, 255),
+    muted = Color3.fromRGB(255, 255, 255),
+    font = Font.new("rbxasset://fonts/families/Montserrat.json", Enum.FontWeight.Bold),
     bold = Font.new("rbxasset://fonts/families/Montserrat.json", Enum.FontWeight.Bold),
-    semibold = Font.new("rbxasset://fonts/families/Montserrat.json", Enum.FontWeight.SemiBold),
-    radius = UDim.new(0, 4),
+    radius = UDim.new(0, 10),
+    panelRadius = UDim.new(0, 14),
     gap = 8,
-    headerHeight = 36
+    headerHeight = 36,
+    bodyTextSize = 15,
+    secondaryTextSize = 15,
+    sectionTextSize = 15,
+    buttonTextSize = 15,
+    sectionDuration = 0.38 / 1.5,
+    sectionTween = TweenInfo.new(0.38 / 1.5, Enum.EasingStyle.Linear, Enum.EasingDirection.Out),
+    openTween = TweenInfo.new(0.38 / 1.5, Enum.EasingStyle.Linear, Enum.EasingDirection.Out)
 }
 local panel = make("Frame", {
     Name = "Panel", Size = UDim2.fromOffset(700, 510),
     Position = UDim2.new(0.5, -350, 0.5, -255),
     BackgroundColor3 = uiTheme.window, BorderSizePixel = 0
 }, gui)
-make("UICorner", { CornerRadius = uiTheme.radius }, panel)
+make("UICorner", { CornerRadius = uiTheme.panelRadius }, panel)
+local panelScale = make("UIScale", { Scale = 0.985 }, panel)
+TweenService:Create(panelScale, uiTheme.openTween, { Scale = 1 }):Play()
 startupState.uiTheme = { panel = panel }
 local titleBar = make("Frame", {
     Size = UDim2.new(1, 0, 0, 50), BackgroundColor3 = uiTheme.purple,
@@ -3438,17 +3515,28 @@ local function section(name, order, contentHeight, expanded)
     local heading = make("TextButton", {
         Name = "Header", Size = UDim2.new(1, 0, 0, uiTheme.headerHeight),
         BackgroundColor3 = uiTheme.purple, BorderSizePixel = 0,
+        AutoButtonColor = false,
         Text = "  " .. name,
-        FontFace = uiTheme.bold, TextSize = 14, TextColor3 = uiTheme.text,
+        FontFace = uiTheme.bold, TextSize = uiTheme.sectionTextSize, TextColor3 = uiTheme.text,
         TextXAlignment = Enum.TextXAlignment.Left
     }, holder)
     make("UICorner", { CornerRadius = uiTheme.radius }, heading)
-    local arrow = make("TextLabel", {
-        Size = UDim2.fromOffset(24, uiTheme.headerHeight),
-        Position = UDim2.new(1, -30, 0, 0),
-        BackgroundTransparency = 1, Text = expanded and "▾" or "▸",
-        FontFace = uiTheme.bold, TextSize = 18, TextColor3 = uiTheme.text
+    local arrow = make("Frame", {
+        Name = "Arrow", Size = UDim2.fromOffset(18, 18),
+        Position = UDim2.new(1, -28, 0.5, -9),
+        BackgroundTransparency = 1, Rotation = expanded and 0 or -90
     }, heading)
+    for _, stroke in ipairs({
+        { position = UDim2.fromOffset(6, 9), rotation = 45 },
+        { position = UDim2.fromOffset(12, 9), rotation = -45 }
+    }) do
+        local line = make("Frame", {
+            Size = UDim2.fromOffset(10, 2), Position = stroke.position,
+            AnchorPoint = Vector2.new(0.5, 0.5), Rotation = stroke.rotation,
+            BackgroundColor3 = uiTheme.text, BorderSizePixel = 0
+        }, arrow)
+        make("UICorner", { CornerRadius = UDim.new(1, 0) }, line)
+    end
     local content = make("Frame", {
         Name = "Content", Position = UDim2.fromOffset(0, uiTheme.headerHeight + 4),
         Size = UDim2.new(1, 0, 0, contentHeight),
@@ -3456,39 +3544,65 @@ local function section(name, order, contentHeight, expanded)
         Visible = expanded
     }, holder)
     make("UICorner", { CornerRadius = uiTheme.radius }, content)
+    content.ClipsDescendants = true
+    if not expanded then content.Size = UDim2.new(1, 0, 0, 0) end
+    local sizeTween, contentTween, arrowTween
     local function resize(height)
         contentHeight = height
-        content.Size = UDim2.new(1, 0, 0, height)
-        holder.Size = UDim2.new(1, -8, 0, uiTheme.headerHeight + (expanded and height + 4 or 0))
+        if not sizeTween then
+            content.Size = UDim2.new(1, 0, 0, expanded and height or 0)
+            holder.Size = UDim2.new(1, -8, 0, uiTheme.headerHeight + (expanded and height + 4 or 0))
+        end
     end
     connect(heading.MouseButton1Click, function()
         expanded = not expanded
-        content.Visible = expanded
-        arrow.Text = expanded and "▾" or "▸"
-        resize(contentHeight)
+        if sizeTween then sizeTween:Cancel() end
+        if contentTween then contentTween:Cancel() end
+        if arrowTween then arrowTween:Cancel() end
+        content.Visible = true
+        arrowTween = TweenService:Create(arrow, uiTheme.sectionTween, {
+            Rotation = expanded and 0 or -90
+        })
+        sizeTween = TweenService:Create(holder, uiTheme.sectionTween, {
+            Size = UDim2.new(1, -8, 0, uiTheme.headerHeight + (expanded and contentHeight + 4 or 0))
+        })
+        contentTween = TweenService:Create(content, uiTheme.sectionTween, {
+            Size = UDim2.new(1, 0, 0, expanded and contentHeight or 0)
+        })
+        local thisTween = sizeTween
+        arrowTween:Play()
+        sizeTween:Play()
+        contentTween:Play()
+        task.delay(uiTheme.sectionDuration + 0.02, function()
+            if sizeTween == thisTween then
+                sizeTween, contentTween, arrowTween = nil, nil, nil
+                if alive and content.Parent then
+                    resize(contentHeight)
+                    if not expanded then content.Visible = false end
+                end
+            end
+        end)
     end)
-    connect(heading.MouseEnter, function() heading.BackgroundColor3 = uiTheme.purpleHover end)
-    connect(heading.MouseLeave, function() heading.BackgroundColor3 = uiTheme.purple end)
     return content, resize
 end
 local configContent = section("Configuration", 1, 96, true)
 local subtitle = make("TextLabel", {
     Size = UDim2.new(1, -16, 0, 18), Position = UDim2.fromOffset(8, 5),
     BackgroundTransparency = 1, Text = player.Name,
-    FontFace = uiTheme.font, TextSize = 11, TextColor3 = uiTheme.muted,
+    FontFace = uiTheme.font, TextSize = uiTheme.secondaryTextSize, TextColor3 = uiTheme.muted,
     TextXAlignment = Enum.TextXAlignment.Left
 }, configContent)
 make("TextLabel", {
     Size = UDim2.fromOffset(80, 28), Position = UDim2.fromOffset(8, 25),
     BackgroundTransparency = 1, Text = "Room code",
-    FontFace = uiTheme.font, TextSize = 12, TextColor3 = uiTheme.body,
+    FontFace = uiTheme.font, TextSize = uiTheme.bodyTextSize, TextColor3 = uiTheme.body,
     TextXAlignment = Enum.TextXAlignment.Left
 }, configContent)
 local roomBox = make("TextBox", {
     Size = UDim2.new(1, -100, 0, 30), Position = UDim2.fromOffset(92, 24),
     BackgroundColor3 = uiTheme.input, BorderSizePixel = 0,
     Text = settings.roomCode, PlaceholderText = "Shared room code",
-    FontFace = uiTheme.font, TextSize = 12, TextColor3 = uiTheme.body,
+    FontFace = uiTheme.font, TextSize = uiTheme.bodyTextSize, TextColor3 = uiTheme.body,
     PlaceholderColor3 = uiTheme.muted, ClearTextOnFocus = false
 }, configContent)
 make("UICorner", { CornerRadius = uiTheme.radius }, roomBox)
@@ -3507,12 +3621,11 @@ end)
 local testButton = make("TextButton", {
     Size = UDim2.new(1, -16, 0, 31), Position = UDim2.fromOffset(8, 59),
     BackgroundColor3 = uiTheme.purple, BorderSizePixel = 0,
-    Text = "Bring Main (Test)", FontFace = uiTheme.semibold,
-    TextSize = 13, TextColor3 = uiTheme.text
+    AutoButtonColor = false,
+    Text = "Bring Main (Test)", FontFace = uiTheme.bold,
+    TextSize = uiTheme.buttonTextSize, TextColor3 = uiTheme.text
 }, configContent)
 make("UICorner", { CornerRadius = uiTheme.radius }, testButton)
-connect(testButton.MouseEnter, function() testButton.BackgroundColor3 = uiTheme.purpleHover end)
-connect(testButton.MouseLeave, function() testButton.BackgroundColor3 = uiTheme.purple end)
 connect(testButton.MouseButton1Click, function()
     if isMain() then
         setStatus("Run the test from an alt.")
@@ -3549,24 +3662,24 @@ connect(testButton.MouseButton1Click, function()
 end)
 
 local summary = make("Frame", {
-    Name = "Statistics", LayoutOrder = 2, Size = UDim2.new(1, -8, 0, 116),
+    Name = "Statistics", LayoutOrder = 2, Size = UDim2.new(1, -8, 0, 142),
     BackgroundColor3 = uiTheme.section, BorderSizePixel = 0
 }, statsScroll)
 make("UICorner", { CornerRadius = uiTheme.radius }, summary)
 make("TextLabel", {
     Size = UDim2.new(1, -20, 0, 24), Position = UDim2.fromOffset(10, 6),
     BackgroundTransparency = 1, Text = "Statistics", FontFace = uiTheme.bold,
-    TextSize = 14, TextColor3 = uiTheme.text, TextXAlignment = Enum.TextXAlignment.Left
+    TextSize = uiTheme.sectionTextSize, TextColor3 = uiTheme.text, TextXAlignment = Enum.TextXAlignment.Left
 }, summary)
 make("TextLabel", {
     Size = UDim2.new(0.5, -16, 0, 18), Position = UDim2.fromOffset(10, 32),
     BackgroundTransparency = 1, Text = "Kills", FontFace = uiTheme.font,
-    TextSize = 12, TextColor3 = uiTheme.body, TextXAlignment = Enum.TextXAlignment.Left
+    TextSize = uiTheme.bodyTextSize, TextColor3 = uiTheme.body, TextXAlignment = Enum.TextXAlignment.Left
 }, summary)
 make("TextLabel", {
     Size = UDim2.new(0.5, -16, 0, 18), Position = UDim2.new(0.5, 2, 0, 32),
     BackgroundTransparency = 1, Text = "Stingers / Hour", FontFace = uiTheme.font,
-    TextSize = 12, TextColor3 = uiTheme.body, TextXAlignment = Enum.TextXAlignment.Left
+    TextSize = uiTheme.bodyTextSize, TextColor3 = uiTheme.body, TextXAlignment = Enum.TextXAlignment.Left
 }, summary)
 local killsLabel = make("TextLabel", {
     Size = UDim2.new(0.5, -16, 0, 31), Position = UDim2.fromOffset(10, 50),
@@ -3581,37 +3694,37 @@ local stingerLabel = make("TextLabel", {
     TextXAlignment = Enum.TextXAlignment.Left
 }, summary)
 local statsDetailLabel = make("TextLabel", {
-    Size = UDim2.new(1, -20, 0, 27), Position = UDim2.fromOffset(10, 82),
+    Size = UDim2.new(1, -20, 0, 46), Position = UDim2.fromOffset(10, 88),
     BackgroundTransparency = 1, FontFace = uiTheme.font,
-    TextSize = 11, TextColor3 = uiTheme.body,
+    TextSize = uiTheme.bodyTextSize, TextColor3 = uiTheme.body,
     TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Top
 }, summary)
-local searchContent = section("Search Summary", 3, 94, false)
+local searchContent = section("Search Summary", 3, 116, false)
 local hopStatsLabel = make("TextLabel", {
     Size = UDim2.new(1, -20, 1, -12), Position = UDim2.fromOffset(10, 6),
     BackgroundTransparency = 1, FontFace = uiTheme.font,
-    TextSize = 12, TextColor3 = uiTheme.body, TextWrapped = true,
+    TextSize = uiTheme.bodyTextSize, TextColor3 = uiTheme.body, TextWrapped = true,
     TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Top
 }, searchContent)
 local killsContent, setKilledHeight = section("Killed by Level", 4, 50, false)
 local killsStatsLabel = make("TextLabel", {
     Size = UDim2.new(1, -20, 0, 40), Position = UDim2.fromOffset(10, 6),
     BackgroundTransparency = 1, FontFace = uiTheme.font,
-    TextSize = 12, TextColor3 = uiTheme.body,
+    TextSize = uiTheme.bodyTextSize, TextColor3 = uiTheme.body,
     TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Top
 }, killsContent)
 local arrivalsContent, setArrivalHeight = section("Called / Teleported by Level", 5, 50, false)
 local arrivalsStatsLabel = make("TextLabel", {
     Size = UDim2.new(1, -20, 0, 40), Position = UDim2.fromOffset(10, 6),
     BackgroundTransparency = 1, FontFace = uiTheme.font,
-    TextSize = 12, TextColor3 = uiTheme.body,
+    TextSize = uiTheme.bodyTextSize, TextColor3 = uiTheme.body,
     TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Top
 }, arrivalsContent)
-local debugContent = section("Debug Log", 6, 98, true)
+local debugContent = section("Debug Log", 6, 122, true)
 local statusLabel = make("TextLabel", {
     Size = UDim2.new(1, -20, 1, -16), Position = UDim2.fromOffset(10, 8),
     BackgroundTransparency = 1, FontFace = uiTheme.font,
-    TextColor3 = uiTheme.body, TextSize = 12,
+    TextColor3 = uiTheme.body, TextSize = uiTheme.bodyTextSize,
     TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Top,
     TextWrapped = true, TextTruncate = Enum.TextTruncate.AtEnd
 }, debugContent)
@@ -3664,8 +3777,8 @@ startupState.updateUi = function()
         startupState.leaseStats.upstashRequests, startupState.leaseStats.teleportFailures)
     killsStatsLabel.Text = table.concat(killedLines, "\n")
     arrivalsStatsLabel.Text = table.concat(arrivalLines, "\n")
-    local killedHeight = 18 * #killedLines + 12
-    local arrivalHeight = 18 * #arrivalLines + 12
+    local killedHeight = 22 * #killedLines + 14
+    local arrivalHeight = 22 * #arrivalLines + 14
     killsStatsLabel.Size = UDim2.new(1, -20, 0, killedHeight - 8)
     arrivalsStatsLabel.Size = UDim2.new(1, -20, 0, arrivalHeight - 8)
     setKilledHeight(killedHeight)
@@ -3674,9 +3787,14 @@ startupState.updateUi = function()
     statusLabel.Text = startupState.statusText
 end
 startupState.updateUi()
+startupState.uiReady = true
 startupStage("UI ready; initialization complete")
 connect(UserInputService.InputBegan, function(input, processed)
     if not processed and input.KeyCode == Enum.KeyCode.J then
         panel.Visible = not panel.Visible
+        if panel.Visible then
+            panelScale.Scale = 0.985
+            TweenService:Create(panelScale, uiTheme.openTween, { Scale = 1 }):Play()
+        end
     end
 end)
