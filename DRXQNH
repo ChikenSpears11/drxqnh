@@ -6172,6 +6172,9 @@ allowedPlanters = {
     ["Hydroponic Planter"] = true,
     ["Petal Planter"] = true
 }
+planterFieldOptions = getFieldNames()
+allowedPlanterFields = {}
+for _, fieldName in ipairs(planterFieldOptions) do allowedPlanterFields[fieldName] = true end
 nectarPlan = {
     Invigorating = { farm = true, priority = 1, minHours = 16 },
     Refreshing = { farm = true, priority = 2, minHours = 16 },
@@ -6239,6 +6242,20 @@ PlantersTab:CreateDropdown({
                     allowedPlanters[name] = true
                 end
             end
+        end
+    end
+})
+
+AllowedPlanterFieldsDropdown = PlantersTab:CreateDropdown({
+    Name = "Allowed Fields",
+    Options = #planterFieldOptions > 0 and planterFieldOptions or { "No fields found" },
+    CurrentOption = planterFieldOptions,
+    MultipleOptions = true,
+    Flag = "AllowedPlanterFields",
+    Callback = function(options)
+        allowedPlanterFields = {}
+        for _, fieldName in ipairs(options or {}) do
+            if flowerZones:FindFirstChild(fieldName) then allowedPlanterFields[fieldName] = true end
         end
     end
 })
@@ -6443,65 +6460,83 @@ planterGrowthFields = {
     ["Petal Planter"] = { ["Coconut Field"] = true, ["Pumpkin Patch"] = true, ["Pineapple Patch"] = true, ["Spider Field"] = true, ["Dandelion Field"] = true }
 }
 
-function buildPlanterNectarPlan()
-    local due = {}
-    local anyNectarActive = false
+function buildPlanterNectarPlan(owned)
+    owned = owned or {}
+    local targets, usedPlanters, usedNectars = {}, {}, {}
     local nectarOrder = { "Invigorating", "Refreshing", "Motivating", "Satisfying", "Comforting" }
+    local planterOrder = { "Heat-Treated Planter", "Hydroponic Planter", "Petal Planter" }
     for _, name in ipairs(nectarOrder) do
-        local buff = activeByName[name .. " Nectar"]
-        local hoursLeft = buff and buff.seconds and buff.seconds / 3600 or nil
-        if hoursLeft and hoursLeft > 0 then anyNectarActive = true end
         local config = nectarPlan[name]
-        if config and config.farm and (hoursLeft == nil or hoursLeft < (config.minHours or 1)) then
-            table.insert(due, { name = name, priority = config.priority or 99, hoursLeft = hoursLeft })
+        if config and config.farm then
+            local buff = activeByName[name .. " Nectar"]
+            local hoursLeft = buff and buff.seconds and buff.seconds / 3600 or nil
+            table.insert(targets, {
+                name = name, priority = config.priority or 99, hoursLeft = hoursLeft,
+                due = hoursLeft == nil or hoursLeft < (config.minHours or 1)
+            })
         end
     end
-    table.sort(due, function(a, b)
-        if a.priority == b.priority then return a.name < b.name end
-        return a.priority < b.priority
+    table.sort(targets, function(a, b)
+        if a.due ~= b.due then return a.due end
+        if a.priority ~= b.priority then return a.priority < b.priority end
+        return a.name < b.name
     end)
-    if #due == 0 and not anyNectarActive then
-        for _, name in ipairs(nectarOrder) do
-            local config = nectarPlan[name]
-            if config and config.farm then
-                table.insert(due, { name = name, priority = config.priority or 99, hoursLeft = nil })
-            end
-        end
-        table.sort(due, function(a, b)
-            if a.priority == b.priority then return a.name < b.name end
-            return a.priority < b.priority
-        end)
-    end
-    local assignments, usedPlanters = {}, {}
-    for _, target in ipairs(due) do
-        if #assignments >= 3 then break end
-        local bestPlanter, bestField, bestScore = nil, nil, -math.huge
-        for planterName, bonuses in pairs(planterNectarBonuses) do
-            if allowedPlanters[planterName] and not usedPlanters[planterName] and bonuses[target.name] then
-                for _, fieldName in ipairs(nectarFields[target.name] or {}) do
-                    local zoneExists = flowerZones:FindFirstChild(fieldName) ~= nil
-                    local score = (planterGrowthFields[planterName][fieldName] and 1000 or 0) - (_ * 0.001)
-                    if zoneExists and score > bestScore then
-                        bestPlanter, bestField, bestScore = planterName, fieldName, score
-                    end
+    -- Existing owned planters occupy slots and cover the nectar of their field.
+    -- A fulfilled nectar may fill an empty slot only after all due nectars.
+    for _, record in ipairs(owned) do
+        if record.IsMine == true then
+            usedPlanters[planterCanonicalName(record.Type)] = true
+            local fieldName = planterRecordFieldName(record)
+            if fieldName then
+                for nectarName, fields in pairs(nectarFields) do
+                    if table.find(fields, fieldName) then usedNectars[nectarName] = true end
                 end
             end
         end
-        if bestPlanter then
-            usedPlanters[bestPlanter] = true
-            table.insert(assignments, { nectar = target.name, planter = bestPlanter, field = bestField, hoursLeft = target.hoursLeft, priority = target.priority })
+    end
+    local assignments = {}
+    local freeSlots = math.max(0, 3 - #owned)
+    for _, target in ipairs(targets) do
+        if #assignments >= freeSlots then break end
+        if not usedNectars[target.name] then
+            local bestPlanter, bestField, bestScore = nil, nil, -math.huge
+            for _, planterName in ipairs(planterOrder) do
+                if allowedPlanters[planterName] and not usedPlanters[planterName] then
+                    for fieldIndex, fieldName in ipairs(nectarFields[target.name] or {}) do
+                        if allowedPlanterFields[fieldName] and flowerZones:FindFirstChild(fieldName) then
+                            local bonus = planterNectarBonuses[planterName][target.name] and 1000 or 0
+                            local growth = planterGrowthFields[planterName][fieldName] and 100 or 0
+                            local score = bonus + growth - fieldIndex * 0.01
+                            if score > bestScore then
+                                bestPlanter, bestField, bestScore = planterName, fieldName, score
+                            end
+                        end
+                    end
+                end
+            end
+            if bestPlanter then
+                usedPlanters[bestPlanter] = true
+                usedNectars[target.name] = true
+                table.insert(assignments, {
+                    nectar = target.name, planter = bestPlanter, field = bestField,
+                    hoursLeft = target.hoursLeft, priority = target.priority, due = target.due
+                })
+            end
         end
     end
-    return assignments, anyNectarActive
+    return assignments
 end
 
 function planterPlanLines()
     if not autoPlanters then return "Auto Planters is off" end
-    local assignments, anyNectarActive = buildPlanterNectarPlan()
+    local owned, readable = readLocalPlanterRecords()
+    if not readable then return "Owned planter data unavailable" end
+    if #owned >= 3 then return "3/3 owned planters placed" end
+    local assignments = buildPlanterNectarPlan(owned)
     if #assignments == 0 then
-        return anyNectarActive and "All enabled nectars meet their minimum-hour targets" or "No enabled nectar targets or no compatible allowed planters/fields"
+        return string.format("%d/3 placed. No third assignment fits the enabled nectars, allowed planters and allowed fields.", #owned)
     end
-    local lines = { "Planned planter placements:" }
+    local lines = { string.format("%d/3 placed. Next placements:", #owned) }
     for _, item in ipairs(assignments) do
         local remaining = item.hoursLeft and string.format("%.1fh left", item.hoursLeft) or "no active buff"
         table.insert(lines, string.format("P%d: %s -> %s -> %s (%s)", item.priority, item.nectar, item.planter, item.field, remaining))
@@ -6631,26 +6666,29 @@ function servicePlanters(humanoid, root)
             return true
         end
     end
-    local assignments = buildPlanterNectarPlan()
-    if #owned >= 3 or #assignments == 0 then
+    if #owned >= 3 then
         planterPlacementTrip = nil
         return false
     end
-    local existing = {}
-    for _, record in ipairs(owned) do
-        local field = planterRecordFieldName(record)
-        existing[planterCanonicalName(record.Type) .. "|" .. tostring(field)] = true
-    end
-    if planterPlacementTrip and existing[planterPlacementTrip.planter .. "|" .. planterPlacementTrip.field] then
+    local assignments = buildPlanterNectarPlan(owned)
+    if #assignments == 0 then
         planterPlacementTrip = nil
+        diagnosticLog("planter-slot", string.format("Auto Planters | %d/3 placed; no available assignment under current nectar, planter and field settings", #owned), 5)
+        return false
     end
-    if not planterPlacementTrip then
+    if planterPlacementTrip then
+        local stillPlanned = false
         for _, assignment in ipairs(assignments) do
-            if not existing[assignment.planter .. "|" .. assignment.field] then
-                planterPlacementTrip = { planter = assignment.planter, field = assignment.field, phase = "travel" }
+            if assignment.planter == planterPlacementTrip.planter and assignment.field == planterPlacementTrip.field then
+                stillPlanned = true
                 break
             end
         end
+        if not stillPlanned then planterPlacementTrip = nil end
+    end
+    if not planterPlacementTrip then
+        local assignment = assignments[1]
+        planterPlacementTrip = { planter = assignment.planter, field = assignment.field, phase = "travel" }
     end
     local trip = planterPlacementTrip
     if not trip then return false end
@@ -8419,6 +8457,11 @@ end
 
 function syncFieldOptions()
     local names = getFieldNames()
+    if AllowedPlanterFieldsDropdown then
+        local hadFields = AllowedPlanterFieldsDropdown.Options[1] ~= "No fields found"
+        AllowedPlanterFieldsDropdown:Refresh(#names > 0 and names or { "No fields found" })
+        if not hadFields and #names > 0 then AllowedPlanterFieldsDropdown:Set(names) end
+    end
     if #names == 0 then
         selectedFieldName = nil
         FieldDropdown:Refresh({ "No fields found" })
