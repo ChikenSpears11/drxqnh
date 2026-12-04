@@ -4408,13 +4408,13 @@ function getMeterLabels()
 
     local honeyBar = hud:FindFirstChild("HoneyMeter") and hud.HoneyMeter:FindFirstChild("Bar")
     local pollenBar = hud:FindFirstChild("PollenMeter") and hud.PollenMeter:FindFirstChild("Bar")
-    if not honeyBar or not pollenBar then return nil end
+    if not honeyBar and not pollenBar then return nil end
 
     return {
-        honey = honeyBar:FindFirstChild("TextLabel"),
-        honeyPerSec = honeyBar:FindFirstChild("PerSecLabel"),
-        pollen = pollenBar:FindFirstChild("TextLabel"),
-        pollenPerSec = pollenBar:FindFirstChild("PerSecLabel")
+        honey = honeyBar and honeyBar:FindFirstChild("TextLabel"),
+        honeyPerSec = honeyBar and honeyBar:FindFirstChild("PerSecLabel"),
+        pollen = pollenBar and pollenBar:FindFirstChild("TextLabel"),
+        pollenPerSec = pollenBar and pollenBar:FindFirstChild("PerSecLabel")
     }
 end
 
@@ -4433,9 +4433,11 @@ function readMeters()
     if cap then latest.pollenCap = cap end
     if pps then latest.pollenPerSec = pps end
 
-    if latest.honey and not sessionStartHoney then
-        sessionStartHoney = latest.honey
-        hourStartHoney = latest.honey
+    if honey ~= nil and sessionStartHoney == nil then
+        sessionStartHoney = honey
+        hourStartHoney = honey
+        sessionClock = os.clock()
+        hourClock = sessionClock
     end
 
     if hps then
@@ -4848,6 +4850,29 @@ function buildStatsText()
     end
 
     return table.concat(lines, "\n")
+end
+
+function refreshSessionDetails()
+    local labels = getMeterLabels()
+    local currentHoney = labels and parseNumber(labelText(labels.honey)) or nil
+    local now = os.clock()
+    sessionClock = now
+    sessionStartHoney = currentHoney
+    hourClock = now
+    hourStartHoney = currentHoney
+    hourHpsSum, hourHpsN = 0, 0
+    hourPpsSum, hourPpsN = 0, 0
+    hourlyReports = {}
+    if currentHoney ~= nil then latest.honey = currentHoney end
+    if sessionReadout then
+        local report = buildStatsText()
+        if type(setParagraphText) == "function" then
+            setParagraphText(sessionReadout, "Honey Report", report)
+        else
+            sessionReadout:Set({ Title = "Honey Report", Content = report })
+        end
+    end
+    if type(consoleLog) == "function" then consoleLog("Session details refreshed") end
 end
 
 antiLag = {
@@ -7313,6 +7338,11 @@ SessionTab:CreateToggle({
 })
 
 SessionTab:CreateSection("Honey")
+
+SessionTab:CreateButton({
+    Name = "Refresh Session Details",
+    Callback = refreshSessionDetails
+})
 
 sessionReadout = SessionTab:CreateParagraph({
     Title = "Honey Report",
