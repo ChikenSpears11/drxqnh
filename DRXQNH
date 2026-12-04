@@ -58,6 +58,14 @@ function tokenHubConnect(signal, callback)
     return connection
 end
 
+-- Queue the public loader for the next Roblox teleport. A queue cannot revive
+-- a session after a full network disconnect; Roblox must first reconnect/teleport.
+queuedTeleportScript = 'loadstring(game:HttpGet("https://raw.githubusercontent.com/ChikenSpears11/drxqnh/main/DRXQNH?cb=" .. game:GetService("HttpService"):GenerateGUID(false)))()'
+queueTeleportScript = queue_on_teleport or queueonteleport or (syn and syn.queue_on_teleport)
+if type(queueTeleportScript) == "function" then
+    pcall(queueTeleportScript, queuedTeleportScript)
+end
+
 tokenHubConnect(player.Idled, function()
     local virtualUser = game:GetService("VirtualUser")
     virtualUser:CaptureController()
