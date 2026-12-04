@@ -94,6 +94,8 @@ _G.TokenHubCleanup = function()
     pcall(function()
         RunService:UnbindFromRenderStep("TokenHubGlide")
     end)
+    if typeof(travelTween) == "Instance" then pcall(function() travelTween:Cancel() end) end
+    if travelTweenDriver then pcall(function() travelTweenDriver:Destroy() end) end
     pcall(function()
         RunService:Set3dRenderingEnabled(true)
     end)
@@ -2925,6 +2927,8 @@ travelNoclip = false
 travelTween = nil
 travelGoal = nil
 travelArrive = nil
+travelTweenDriver = nil
+travelRenderBound = false
 useCustomSpeed = true
 customSpeed = 70
 useTweening = true
@@ -2975,10 +2979,22 @@ function setTravelNoclip(on)
     travelNoclip = on
 end
 
+function stopTravelRender()
+    if travelRenderBound then
+        pcall(function() RunService:UnbindFromRenderStep("TokenHubGlide") end)
+        travelRenderBound = false
+    end
+    if travelTweenDriver then
+        travelTweenDriver:Destroy()
+        travelTweenDriver = nil
+    end
+end
+
 function dropOntoToy(root)
     if typeof(travelTween) == "Instance" then
         travelTween:Cancel()
     end
+    stopTravelRender()
     travelTween = nil
     travelGoal = nil
     travelArrive = nil
@@ -2999,6 +3015,7 @@ function releaseTravel(root)
     if typeof(travelTween) == "Instance" then
         travelTween:Cancel()
     end
+    stopTravelRender()
     travelTween = nil
     travelGoal = nil
     travelArrive = nil
@@ -3099,6 +3116,7 @@ function travelMove(humanoid, root, pos, forceTween, onArrive)
             travelTween = nil
             old:Cancel()
         end
+        stopTravelRender()
         local look = flatLook(root)
         root.CFrame = CFrame.lookAt(goal, goal + look)
         local arrive = travelArrive
@@ -3116,19 +3134,41 @@ function travelMove(humanoid, root, pos, forceTween, onArrive)
         travelArrive = nil
         old:Cancel()
     end
+    stopTravelRender()
     local look = flatLook(root)
-    local duration = math.max((goal - root.Position).Magnitude / math.max(tweenSpeed, 1), 0.12)
+    local duration = math.max((goal - root.Position).Magnitude / math.max(tweenSpeed, 1), 0.03)
     setTravelNoclip(true)
     root.AssemblyLinearVelocity = Vector3.zero
     root.AssemblyAngularVelocity = Vector3.zero
     root.Anchored = true
     humanoid.AutoRotate = false
     travelGoal = goal
-    -- Linear preserves constant travel speed. Reuse the active tween for small
-    -- goal drift to avoid visible restarts every Heartbeat.
-    local tween = TweenService:Create(root, TweenInfo.new(duration, Enum.EasingStyle.Linear, Enum.EasingDirection.Out), {
-        CFrame = CFrame.lookAt(goal, goal + look)
-    })
+    -- Render the same linear path before the camera samples the character.
+    -- Keep a Tween instance as the completion clock so callers still receive
+    -- the same arrival/cancellation behavior.
+    local goalFrame = CFrame.lookAt(goal, goal + look)
+    local startFrame = root.CFrame
+    local tweenInfo = TweenInfo.new(duration, Enum.EasingStyle.Linear, Enum.EasingDirection.Out)
+    local driver = Instance.new("NumberValue")
+    driver.Name = "TokenHubTravelAlpha"
+    driver.Value = 0
+    driver.Parent = root
+    local tween = TweenService:Create(driver, tweenInfo, { Value = 1 })
+    local startedAt = os.clock()
+    local bound = pcall(function()
+        RunService:BindToRenderStep("TokenHubGlide", Enum.RenderPriority.Camera.Value - 1, function()
+            if travelTween ~= tween or not root.Parent then return end
+            local alpha = math.clamp((os.clock() - startedAt) / duration, 0, 1)
+            root.CFrame = startFrame:Lerp(goalFrame, alpha)
+        end)
+    end)
+    if bound then
+        travelTweenDriver = driver
+        travelRenderBound = true
+    else
+        driver:Destroy()
+        tween = TweenService:Create(root, tweenInfo, { CFrame = goalFrame })
+    end
     travelTween = tween
     tween.Completed:Once(function(state)
         if travelTween ~= tween then
@@ -3139,6 +3179,11 @@ function travelMove(humanoid, root, pos, forceTween, onArrive)
         if state ~= Enum.PlaybackState.Completed then
             return
         end
+        if not root.Parent then
+            releaseTravel(root)
+            return
+        end
+        root.CFrame = goalFrame
         local arrive = travelArrive
         travelArrive = nil
         releaseTravel(root)
@@ -5271,7 +5316,7 @@ drxTheme = {
     radius = UDim.new(0, 10),
     gap = 8,
     headerHeight = 36,
-    titleHeight = 50,
+    titleHeight = 38,
     bodyTextSize = 15,
     titleTextSize = 20,
     scrollThickness = 4,
@@ -5753,17 +5798,17 @@ function DRXQNHUI:CreateWindow(settings)
     drxRound(self.panel, drxTheme.panelRadius)
     self.scale = drxMake("UIScale", { Scale = 0.985 }, self.panel)
     drxAnimate(self.scale, { Scale = 1 })
-    self.titleBar = drxMake("Frame", { Size = UDim2.new(1, 0, 0, 50), BackgroundColor3 = drxTheme.purple, BorderSizePixel = 0 }, self.panel)
+    self.titleBar = drxMake("Frame", { Size = UDim2.new(1, 0, 0, drxTheme.titleHeight), BackgroundColor3 = drxTheme.purple, BorderSizePixel = 0 }, self.panel)
     self.titleBar.Active = true
     drxRound(self.titleBar)
-    drxText(self.titleBar, "DRXQNH", 20, UDim2.fromOffset(14, 0), UDim2.new(1, -28, 1, 0))
-    self.tabHighlightHost = drxMake("Frame", { Name = "TabHighlightHost", Size = UDim2.new(1, -16, 0, 34), Position = UDim2.fromOffset(8, 54), BackgroundTransparency = 1, BorderSizePixel = 0, ClipsDescendants = true, ZIndex = 1 }, self.panel)
+    drxText(self.titleBar, "DRXQNH", 18, UDim2.fromOffset(14, 0), UDim2.new(1, -28, 1, 0))
+    self.tabHighlightHost = drxMake("Frame", { Name = "TabHighlightHost", Size = UDim2.new(1, -16, 0, 34), Position = UDim2.fromOffset(8, drxTheme.titleHeight + 4), BackgroundTransparency = 1, BorderSizePixel = 0, ClipsDescendants = true, ZIndex = 1 }, self.panel)
     self.tabSelection = drxMake("Frame", { Name = "SelectedTab", Size = UDim2.fromOffset(0, 30), BackgroundColor3 = drxTheme.purple, BorderSizePixel = 0, Visible = false, ZIndex = 2 }, self.tabHighlightHost)
     drxRound(self.tabSelection)
-    self.tabStrip = drxMake("ScrollingFrame", { Name = "Tabs", Size = UDim2.new(1, -16, 0, 34), Position = UDim2.fromOffset(8, 54), BackgroundTransparency = 1, BorderSizePixel = 0, ScrollBarThickness = 0, ScrollingDirection = Enum.ScrollingDirection.X, CanvasSize = UDim2.fromOffset(0, 0), ZIndex = 2 }, self.panel)
+    self.tabStrip = drxMake("ScrollingFrame", { Name = "Tabs", Size = UDim2.new(1, -16, 0, 34), Position = UDim2.fromOffset(8, drxTheme.titleHeight + 4), BackgroundTransparency = 1, BorderSizePixel = 0, ScrollBarThickness = 0, ScrollingDirection = Enum.ScrollingDirection.X, CanvasSize = UDim2.fromOffset(0, 0), ZIndex = 2 }, self.panel)
     self.tabButtons = drxMake("UIListLayout", { FillDirection = Enum.FillDirection.Horizontal, Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder }, self.tabStrip)
     drxListen(self.tabButtons:GetPropertyChangedSignal("AbsoluteContentSize"), function() self.tabStrip.CanvasSize = UDim2.fromOffset(self.tabButtons.AbsoluteContentSize.X + 8, 0) end)
-    self.body = drxMake("Frame", { Name = "Body", Size = UDim2.new(1, -16, 1, -98), Position = UDim2.fromOffset(8, 92), BackgroundTransparency = 1, BorderSizePixel = 0, ClipsDescendants = true }, self.panel)
+    self.body = drxMake("Frame", { Name = "Body", Size = UDim2.new(1, -16, 1, -(drxTheme.titleHeight + 48)), Position = UDim2.fromOffset(8, drxTheme.titleHeight + 42), BackgroundTransparency = 1, BorderSizePixel = 0, ClipsDescendants = true }, self.panel)
     self.bodyLayout = nil
     self.updateTabSelection = function(animate)
         local active = self.activeTab
