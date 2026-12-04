@@ -946,6 +946,7 @@ function isInsideField(position, zone)
 end
 
 function activeFarmFieldName()
+    if boostMode then return selectedFieldName end
     return planterLinkStay and planterLinkStay.field or selectedFieldName
 end
 
@@ -2809,6 +2810,10 @@ walkCommandAt = 0
 walkCommandPreciseTarget = nil
 
 function walkMove(humanoid, root, pos)
+    if boostMode then
+        local field = selectedFieldName and flowerZones:FindFirstChild(selectedFieldName)
+        if not field or not pos or not isInsideField(pos, field) then return end
+    end
     local guarded = pos
     if typeof(preciseMoveSafe) == "function" then
         guarded = preciseMoveSafe(root, pos)
@@ -2818,6 +2823,10 @@ function walkMove(humanoid, root, pos)
         farmPath = nil
         diagnosticLog("walk-guard", "Movement held | precise hazard guard found no safe route", 2)
         return
+    end
+    if boostMode then
+        local field = selectedFieldName and flowerZones:FindFirstChild(selectedFieldName)
+        if not field or not isInsideField(guarded, field) then return end
     end
     pos = guarded
     if preciseStraight then
@@ -3077,6 +3086,10 @@ function travelMove(humanoid, root, pos, forceTween, onArrive)
     if not humanoid or not root or not pos then
         return
     end
+    if boostMode then
+        local field = selectedFieldName and flowerZones:FindFirstChild(selectedFieldName)
+        if not field or not isInsideField(pos, field) then return end
+    end
     local guarded = pos
     if typeof(preciseMoveSafe) == "function" then
         guarded = preciseMoveSafe(root, pos)
@@ -3089,6 +3102,10 @@ function travelMove(humanoid, root, pos, forceTween, onArrive)
             releaseTravel(root)
         end
         return
+    end
+    if boostMode then
+        local field = selectedFieldName and flowerZones:FindFirstChild(selectedFieldName)
+        if not field or not isInsideField(guarded, field) then return end
     end
     if flatDist(Vector3.new(guarded.X, root.Position.Y, guarded.Z), Vector3.new(pos.X, root.Position.Y, pos.Z)) > 2 then
         walkMove(humanoid, root, guarded)
@@ -6800,6 +6817,8 @@ highlightsEnabled = false
 labelsEnabled = false
 ignoreHoneyTokens = true
 collectDupedTokens = true
+boostMode = false
+boostDupedTargetId = nil
 
 fieldNames = getFieldNames()
 if #fieldNames > 0 then
@@ -6876,6 +6895,22 @@ task.spawn(function()
         task.wait(0.1)
     end
 end)
+
+FarmTab:CreateSection("Boosting")
+
+FarmTab:CreateToggle({
+    Name = "Boost Mode",
+    CurrentValue = false,
+    Flag = "BoostMode",
+    Callback = function(Value)
+        boostMode = Value
+        if Value then
+            if preciseFarm and preciseFarm.standTarget then preciseReleaseStand() end
+            if preciseFarm then preciseFarm.postTaskReady = false end
+            resetFieldReturn()
+        end
+    end
+})
 
 FarmTab:CreateSection("Precise")
 
@@ -9552,6 +9587,39 @@ function dupedWanted(entry)
     return true
 end
 
+function doBoostDuped(humanoid, root)
+    if not boostMode or not root then
+        boostDupedTargetId = nil
+        return false
+    end
+    local function eligible(entry)
+        if not entry or not entry.endTime or not dupedWanted(entry) then return false end
+        if entry.name ~= "Inspire" and not string.find(entry.name, "Bear Morph", 1, true) then return false end
+        local seconds = entry.endTime - serverNow()
+        return seconds > 0 and seconds <= 10
+    end
+    local target = boostDupedTargetId and dupedTokens[boostDupedTargetId] or nil
+    if not eligible(target) then
+        target = nil
+        boostDupedTargetId = nil
+        local bestSeconds, bestDistance = math.huge, math.huge
+        for _, entry in pairs(dupedTokens) do
+            if eligible(entry) then
+                local seconds = entry.endTime - serverNow()
+                local distance = flatDist(root.Position, entry.pos)
+                if seconds < bestSeconds or (seconds == bestSeconds and distance < bestDistance) then
+                    target, bestSeconds, bestDistance = entry, seconds, distance
+                end
+            end
+        end
+        if target then boostDupedTargetId = target.id end
+    end
+    if not target then return false end
+    steadyMove(humanoid, root, Vector3.new(target.pos.X, root.Position.Y, target.pos.Z), true)
+    explainDecision("Boost token", target.name .. " expires in " .. math.ceil(target.endTime - serverNow()) .. "s")
+    return true
+end
+
 function dupedBagFull()
     readPollenNow()
     local stats = player:FindFirstChild("CoreStats")
@@ -11246,6 +11314,11 @@ function preciseHoldStand(humanoid, root, target, goal)
 end
 
 function preciseServiceStand(humanoid, root, allowStart)
+    if boostMode then
+        if preciseFarm.standTarget then preciseReleaseStand() end
+        preciseFarm.postTaskReady = false
+        return false
+    end
     if not farmPrecise then
         return false
     end
@@ -11606,6 +11679,25 @@ function farmDecision(humanoid, root)
         return
     end
     preciseObservePendingGreen()
+    if boostMode then
+        local selectedZone = selectedFieldName and flowerZones:FindFirstChild(selectedFieldName)
+        if travelGoal and (not selectedZone or not isInsideField(travelGoal, selectedZone)) then
+            releaseTravel(root)
+        end
+        if convertingHome then
+            if convertMaking and hiveMakeCommand then
+                pcall(function() hiveMakeCommand:FireServer("ToggleHoneyMaking") end)
+            end
+            ai.convertAbort = true
+            releaseTravel(root)
+            convertingHome = false
+            convertMaking = false
+            hiveMakeCommand = nil
+            convertHoldUntil = nil
+            convertRemoteAt = nil
+            ai.convertAbort = false
+        end
+    end
     if convertingHome then
         clearSmileyTrip()
         releaseStandForPriority()
@@ -11613,6 +11705,7 @@ function farmDecision(humanoid, root)
         continueConvert(humanoid, root)
         return
     end
+    if boostMode and doBoostDuped(humanoid, root) then return end
     if smileyTrip.id then
         if grabSmiley(humanoid, root) then
             explainDecision("Smiley", "finishing the locked Smiley trip before selecting another task")
@@ -11627,7 +11720,7 @@ function farmDecision(humanoid, root)
         balloonDueCached = autoConvert and balloonReady()
         balloonCheckAt = now + 0.5
     end
-    local balloonDue = autoConvert and balloonDueCached
+    local balloonDue = autoConvert and not boostMode and balloonDueCached
     if not balloonDue then
         -- Arm the next balloon only after the ready condition has cleared.
         balloonConvertArmed = true
@@ -11642,7 +11735,7 @@ function farmDecision(humanoid, root)
     else
         convertFullSince = nil
     end
-    local bagDue = autoConvert and fullState == true and now - convertFullSince >= (convertWait or 15)
+    local bagDue = autoConvert and not boostMode and fullState == true and now - convertFullSince >= (convertWait or 15)
     local balloonAttemptDue = balloonDue and balloonConvertArmed and now >= balloonConvertRetryAt
     if (bagDue or balloonAttemptDue) and now >= (convertNextAt or 0) then
         releaseStandForPriority()
@@ -11669,7 +11762,7 @@ function farmDecision(humanoid, root)
     end
     -- After a confirmed claim, keep farming its field until a Token Link Collect
     -- packet for a token spawned in that field arrives. Do not start another planter trip.
-    if autoPlanters and not planterLinkStay and servicePlanters(humanoid, root) then
+    if autoPlanters and not boostMode and not planterLinkStay and servicePlanters(humanoid, root) then
         releaseStandForPriority()
         resetFieldReturn()
         explainDecision("Planters", "visiting an owned mature planter or carrying out the highest-priority nectar assignment")
@@ -11715,7 +11808,7 @@ function farmDecision(humanoid, root)
         releaseStandForPriority()
         if serviceFieldReturn(humanoid, root, zone) then return end
     end
-    if planterLinkStay and collectTokenLink(humanoid, root) then
+    if planterLinkStay and not boostMode and collectTokenLink(humanoid, root) then
         explainDecision("Planter field", "collecting Token Link in " .. planterLinkStay.field)
         return
     end
