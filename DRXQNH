@@ -6794,18 +6794,6 @@ MovementTab:CreateSlider({
     end
 })
 
-ui.face = MovementTab:CreateToggle({
-    Name = "Face Fires",
-    CurrentValue = true,
-    Flag = "FaceFires",
-    Callback = function(Value)
-        faceFires = Value
-        if not Value then
-            clearFace(player.Character and player.Character:FindFirstChildOfClass("Humanoid"))
-        end
-    end
-})
-
 autoFarm = true
 autoDig = true
 highlightsEnabled = false
@@ -7114,6 +7102,20 @@ FarmTab:CreateSlider({
     Flag = "XflameCampTime5",
     Callback = function(Value)
         xflameCampTime = Value
+    end
+})
+
+FarmTab:CreateSection("Face Settings")
+
+ui.face = FarmTab:CreateToggle({
+    Name = "Face Fires",
+    CurrentValue = true,
+    Flag = "FaceFires",
+    Callback = function(Value)
+        faceFires = Value
+        if not Value then
+            clearFace(player.Character and player.Character:FindFirstChildOfClass("Humanoid"))
+        end
     end
 })
 
