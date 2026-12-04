@@ -33,6 +33,20 @@ particles = workspace:WaitForChild("Particles")
 tokenHubAlive = false
 tokenHubConnections = {}
 diagnosticLast = {}
+gatherInterrupt = { quest = true, planter = true, toy = true, combat = true }
+
+function gatherTaskActive()
+    return (preciseFarm and (preciseFarm.taskGoal or preciseFarm.target or preciseFarm.standTarget))
+        or (smileyTrip and smileyTrip.id)
+        or (lockedFarmToken and lockedFarmToken.Parent)
+        or (petalRoute and petalRoute.points)
+        or returnFieldTarget
+        or travelGoal
+end
+
+function gatherMayInterrupt(kind, alreadyActive)
+    return alreadyActive or gatherInterrupt[kind] == true or not gatherTaskActive()
+end
 
 function diagnosticLog(key, message, interval)
     local now = os.clock()
@@ -131,6 +145,10 @@ end
 
 _G.TokenHubCleanup = function()
     tokenHubAlive = false
+    if typeof(combatCancel) == "function" then
+        local character = player.Character
+        pcall(combatCancel, character and character:FindFirstChild("HumanoidRootPart"), "script reload")
+    end
     for _, connection in ipairs(tokenHubConnections) do
         pcall(function()
             connection:Disconnect()
@@ -1003,7 +1021,8 @@ end
 
 function activeFarmFieldName()
     if boostMode then return selectedFieldName end
-    return planterLinkStay and planterLinkStay.field or (questAuto and questFieldName) or selectedFieldName
+    return (planterLinkStay and planterLinkStay.field) or combatFieldName
+        or (questAuto and questFieldName) or selectedFieldName
 end
 
 function clampInsideField(pos)
@@ -4723,6 +4742,298 @@ task.spawn(function()
     end)
 end)
 
+combatMovingThisFrame = false
+combatMotionAt = 0
+combatHeldHumanoid = nil
+combatWasPlatformStand = nil
+
+function combatReleaseMotion(root)
+    if not combatHeldHumanoid then return end
+    if combatHeldHumanoid and combatHeldHumanoid.Parent then
+        combatHeldHumanoid.PlatformStand = combatWasPlatformStand == true
+    end
+    combatHeldHumanoid = nil
+    combatWasPlatformStand = nil
+    combatMotionAt = 0
+    if root and root.Parent then
+        root.Anchored = false
+        root.AssemblyLinearVelocity = Vector3.zero
+        root.AssemblyAngularVelocity = Vector3.zero
+    end
+    setTravelNoclip(false)
+end
+
+function combatCancel(root, reason)
+    if combatCurrent and reason then diagnosticLog("combat-cancel", "Combat released | " .. reason, 2) end
+    combatCurrent = nil
+    if combatFieldName then combatFieldName = nil; resetFieldReturn() end
+    combatReleaseMotion(root)
+end
+
+function combatMove(humanoid, root, goal)
+    if not humanoid or not root or not goal then return end
+    local guarded = preciseMoveSafe(root, goal)
+    if not guarded then
+        diagnosticLog("combat-route", "Combat movement held | no route around precise crosshairs", 3)
+        return
+    end
+    goal = guarded
+    if typeof(travelTween) == "Instance" or root.Anchored then releaseTravel(root) end
+    if combatHeldHumanoid ~= humanoid then
+        combatReleaseMotion(root)
+        combatHeldHumanoid = humanoid
+        combatWasPlatformStand = humanoid.PlatformStand
+    end
+    combatMovingThisFrame = true
+    setTravelNoclip(true)
+    humanoid.PlatformStand = true
+    root.Anchored = false
+    root.AssemblyLinearVelocity = Vector3.zero
+    root.AssemblyAngularVelocity = Vector3.zero
+    local now = os.clock()
+    local elapsed = combatMotionAt > 0 and math.clamp(now - combatMotionAt, 0, 0.1) or 1 / 60
+    combatMotionAt = now
+    local offset = goal - root.Position
+    local step = math.min(offset.Magnitude, 80 * elapsed)
+    if step > 0.03 then root.CFrame = CFrame.new(root.Position + offset.Unit * step) end
+end
+
+function combatMonsterPosition(model)
+    if not model or not model.Parent then return nil end
+    if model:IsA("BasePart") then return model.Position end
+    local part = model:FindFirstChild("HumanoidRootPart") or model.PrimaryPart
+        or model:FindFirstChildWhichIsA("BasePart", true)
+    return part and part.Position or nil
+end
+
+function combatMonsterHealth(model)
+    if not model then return nil end
+    local humanoid = model:FindFirstChildOfClass("Humanoid")
+    if humanoid then return humanoid.Health end
+    local value = model:FindFirstChild("Health", true)
+    if value and (value:IsA("NumberValue") or value:IsA("IntValue")) then return value.Value end
+    return nil
+end
+
+function combatFindMonster(kind, near)
+    local monsters = workspace:FindFirstChild("Monsters")
+    if not monsters then return nil end
+    local best, bestDistance = nil, math.huge
+    local needle = string.lower(kind)
+    for _, model in ipairs(monsters:GetChildren()) do
+        if (model:IsA("Model") or model:IsA("BasePart"))
+            and string.find(string.lower(model.Name), needle, 1, true) then
+            local pos = combatMonsterPosition(model)
+            local distance = pos and (near and (pos - near).Magnitude or 0) or math.huge
+            if distance < bestDistance and (not near or distance <= 100) then
+                best, bestDistance = model, distance
+            end
+        end
+    end
+    return best
+end
+
+function combatChooseSpawner(root)
+    local rows = combatSpawnerSnapshot()
+    if not rows then return nil end
+    local order = { ["Coconut Crab"] = 1, ["King Beetle"] = 2,
+        ["Tunnel Bear"] = 3, ["Werewolf"] = 4, ["Scorpion"] = 5,
+        ["Mantis"] = 6, ["Rhino Beetle"] = 7, ["Ladybug"] = 8 }
+    local best, bestRank, bestDistance = nil, math.huge, math.huge
+    for _, row in ipairs(rows) do
+        if row.kind ~= "Vicious Bee" and combatEnabled[row.kind]
+            and row.remaining ~= nil and row.remaining <= 0
+            and os.clock() >= (combatSkipUntil[row.spawner.Name] or 0) then
+            local pos = planterPartPos(row.spawner)
+            local distance = pos and flatDist(root.Position, pos) or math.huge
+            local rank = order[row.kind] or 99
+            if rank < bestRank or rank == bestRank and distance < bestDistance then
+                best, bestRank, bestDistance = row, rank, distance
+            end
+        end
+    end
+    return best
+end
+
+function combatChooseBabyField()
+    local fields = {}
+    for _, name in ipairs({ "Dandelion Field", "Sunflower Field", "Clover Field",
+        "Bamboo Field", "Strawberry Field", "Pine Tree Forest", "Spider Field" }) do
+        if flowerZones:FindFirstChild(name) then table.insert(fields, name) end
+    end
+    return #fields > 0 and fields[math.random(1, #fields)] or selectedFieldName
+end
+
+function combatOilOnce(target)
+    if not combatAutoOil or target.oilRequested then return end
+    if os.clock() < (target.oilRetryAt or 0) then return end
+    target.oilRetryAt = os.clock() + 1
+    local events = game:GetService("ReplicatedStorage"):FindFirstChild("Events")
+    local remote = events and events:FindFirstChild("PlayerActivesCommand")
+    if not remote or not remote:IsA("RemoteEvent") then
+        diagnosticLog("combat-oil", "Auto Oil waiting | PlayerActivesCommand unavailable", 5)
+        return
+    end
+    local ok, err = pcall(function() remote:FireServer({ Name = "Oil" }) end)
+    if not ok then
+        diagnosticLog("combat-oil", "Auto Oil request failed | " .. tostring(err), 5)
+        return
+    end
+    -- A successful FireServer call is a request, not proof that Oil was consumed.
+    target.oilRequested = true
+    diagnosticLog("combat-oil", "Auto Oil requested once for Coconut Crab", 2)
+end
+
+function serviceCombat(humanoid, root, viciousOnly)
+    if boostMode then
+        if combatCurrent then combatCancel(root, "Boost Mode keeps the selected field") end
+        return false
+    end
+    local anyEnabled = false
+    for _, enabled in pairs(combatEnabled) do
+        if enabled then anyEnabled = true; break end
+    end
+    if not anyEnabled then
+        if combatCurrent then combatCancel(root, "all combat toggles off") end
+        return false
+    end
+    local vicious = combatEnabled["Vicious Bee"] and combatFindMonster("Vicious Bee") or nil
+    if viciousOnly and not vicious and (not combatCurrent or combatCurrent.kind ~= "Vicious Bee") then
+        return false
+    end
+    if vicious and (not combatCurrent or combatCurrent.kind ~= "Vicious Bee")
+        and gatherMayInterrupt("combat", combatCurrent ~= nil) then
+        combatCancel(root)
+        combatCurrent = { kind = "Vicious Bee", model = vicious, phase = "approach",
+            startedAt = os.clock(), lastDamageAt = os.clock() }
+        explainDecision("Combat", "Vicious Bee detected in this server")
+    end
+    if combatCurrent and not combatEnabled[combatCurrent.kind] then combatCancel(root, "toggle off") end
+    if not combatCurrent then
+        if not gatherMayInterrupt("combat", false) then return false end
+        if os.clock() < (combatNextScanAt or 0) then return false end
+        combatNextScanAt = os.clock() + 1
+        local chosen = combatChooseSpawner(root)
+        if not chosen then return false end
+        combatCurrent = { kind = chosen.kind, spawner = chosen.spawner, phase = "approach",
+            startedAt = os.clock(), lastDamageAt = os.clock() }
+    end
+    local target = combatCurrent
+    if target.confirmed or (target.spawner and combatKillAt[target.spawner.Name]
+        and combatKillAt[target.spawner.Name] >= target.startedAt) then
+        diagnosticLog("combat-kill", "Combat kill confirmed | " .. target.kind, 1)
+        combatCancel(root)
+        return false
+    end
+    if target.kind == "Coconut Crab" and not target.prepared then
+        if buffStacks("Precision") < 10 or buffStacks("Focus") < 1 then
+            if combatFieldName ~= "Pepper Patch" then
+                combatFieldName = "Pepper Patch"
+                resetFieldReturn()
+            end
+            combatReleaseMotion(root)
+            diagnosticLog("combat-crab-prep", "Coconut Crab waiting | farm Pepper Patch for x10 Precision and Focus", 5)
+            return false
+        end
+        target.prepared = true
+    elseif (target.kind == "King Beetle" or target.kind == "Tunnel Bear")
+        and combatWaitBabyLove and not target.babyReady then
+        local babySeconds = ai.buffSecondsLeft("Baby Love")
+        if buffStacks("Baby Love") >= 1 and (not babySeconds or babySeconds >= 15) then
+            target.babyReady = true
+        else
+        if not combatFieldName then
+            combatFieldName = combatChooseBabyField()
+            resetFieldReturn()
+        end
+        combatReleaseMotion(root)
+        diagnosticLog("combat-baby", "Boss waiting | farm " .. tostring(combatFieldName) .. " for Baby Love", 5)
+        return false
+        end
+    end
+    if target.kind == "Coconut Crab" then combatOilOnce(target) end
+    if combatFieldName then combatFieldName = nil; resetFieldReturn() end
+    if convertingHome then
+        if convertMaking and hiveMakeCommand then
+            pcall(function() hiveMakeCommand:FireServer("ToggleHoneyMaking") end)
+        end
+        convertingHome = false
+        convertMaking = false
+        hiveMakeCommand = nil
+        convertHoldUntil = nil
+        convertRemoteAt = nil
+        releaseTravel(root)
+    end
+    local spawnerPos = target.spawner and planterPartPos(target.spawner) or nil
+    local model = target.model
+    if not model or not model.Parent then model = combatFindMonster(target.kind, spawnerPos) end
+    target.model = model
+    local pos = combatMonsterPosition(model)
+    if not pos then
+        if target.seenMonster then
+            target.lostAt = target.lostAt or os.clock()
+            if os.clock() - target.lostAt > 3 then
+                diagnosticLog("combat-lost", "Combat target disappeared without a kill event | " .. target.kind, 3)
+                if target.spawner then combatSkipUntil[target.spawner.Name] = os.clock() + 15 end
+                combatCancel(root)
+                return false
+            end
+            return true
+        end
+        if not spawnerPos then combatCancel(root, "target and spawner unavailable"); return false end
+        local approach = spawnerPos + Vector3.new(0, 4, 0)
+        if (root.Position - approach).Magnitude > 10 then
+            combatMove(humanoid, root, approach)
+        else
+            combatReleaseMotion(root)
+            target.waitAt = target.waitAt or os.clock()
+            if os.clock() - target.waitAt > 12 then
+                diagnosticLog("combat-spawn", "Combat spawn not observed | " .. target.kind, 5)
+                combatSkipUntil[target.spawner.Name] = os.clock() + 30
+                combatCancel(root)
+                return false
+            end
+        end
+        return true
+    end
+    target.seenMonster = true
+    target.lostAt = nil
+    local health = combatMonsterHealth(model)
+    if health and target.lastHealth and health < target.lastHealth then target.lastDamageAt = os.clock() end
+    target.lastHealth = health or target.lastHealth
+    if health and health <= 0 then
+        target.healthZeroAt = target.healthZeroAt or os.clock()
+        if os.clock() - target.healthZeroAt > 3 then combatCancel(root, "health zero without kill event"); return false end
+    end
+    if target.kind == "Vicious Bee" and target.phase == "hover"
+        and os.clock() - (target.lastDamageAt or target.startedAt) > 15 then
+        target.phase = "approach"
+        target.lastDamageAt = os.clock()
+        diagnosticLog("combat-vicious-reapproach", "Vicious Bee | no recent damage observed; reapproaching", 5)
+    end
+    if target.kind ~= "Coconut Crab" and target.phase == "approach" then
+        if (root.Position - pos).Magnitude > 8 then
+            combatMove(humanoid, root, pos)
+            return true
+        end
+        target.phase = "settle"
+        target.settleAt = os.clock()
+    end
+    if target.phase == "settle" then
+        combatMove(humanoid, root, pos)
+        if os.clock() - (target.settleAt or os.clock()) < 0.5 then return true end
+        target.phase = "hover"
+    end
+    local height = target.kind == "Coconut Crab" and 40
+        or target.kind == "Vicious Bee" and 20 or 10
+    combatMove(humanoid, root, pos + Vector3.new(0, height, 0))
+    if os.clock() - (target.lastDamageAt or target.startedAt) > 15 then
+        diagnosticLog("combat-no-damage", "Combat target has no observed damage for 15s | " .. target.kind, 15)
+    end
+    explainDecision("Combat", "holding " .. tostring(height) .. " studs above " .. target.kind .. " until a kill is observed")
+    return true
+end
+
 function marksLinked(a, b)
     return flatDist(a.pos, b.pos) <= math.min(a.radius, b.radius)
 end
@@ -6132,10 +6443,171 @@ statReadout = StatsTab:CreateParagraph({
 })
 BuffTab = SessionTab
 ExtrasTab = DebugTab
-CombatTab:CreateParagraph({
-    Title = "Combat",
-    Content = "Nothing here yet"
-})
+combatEnabled = {
+    ["Ladybug"] = false, ["Rhino Beetle"] = false, ["Mantis"] = false,
+    ["Werewolf"] = false, ["Scorpion"] = false, ["Coconut Crab"] = false,
+    ["King Beetle"] = false, ["Tunnel Bear"] = false, ["Vicious Bee"] = false
+}
+combatWaitBabyLove = false
+combatAutoOil = false
+combatFieldName = nil
+combatBossTimerReadout = nil
+combatMobTimerReadout = nil
+
+function buildCombatControls()
+    CombatTab:CreateParagraph({ Title = "Combat Control",
+        Content = "Combat runs while Auto Collect is on. Stop Everything, Magic Bean mode, and Boost Mode prevent combat travel." })
+    CombatTab:CreateToggle({ Name = "Gather Interrupt", CurrentValue = true,
+        Flag = "CombatGatherInterrupt", Callback = function(value) gatherInterrupt.combat = value end })
+    CombatTab:CreateSection("Field Mobs")
+    for _, name in ipairs({ "Ladybug", "Rhino Beetle", "Mantis", "Werewolf", "Scorpion" }) do
+        CombatTab:CreateToggle({ Name = "Auto Kill " .. name, CurrentValue = false,
+            Flag = "Combat" .. string.gsub(name, "%W", ""),
+            Callback = function(value) combatEnabled[name] = value end })
+    end
+    CombatTab:CreateSection("Coconut Crab")
+    CombatTab:CreateToggle({ Name = "Auto Kill Coconut Crab", CurrentValue = false,
+        Flag = "CombatCoconutCrab", Callback = function(value) combatEnabled["Coconut Crab"] = value end })
+    CombatTab:CreateToggle({ Name = "Auto Oil", CurrentValue = false,
+        Flag = "CombatAutoOil", Callback = function(value) combatAutoOil = value end })
+    CombatTab:CreateSection("Auto Bosses")
+    for _, name in ipairs({ "King Beetle", "Tunnel Bear", "Vicious Bee" }) do
+        CombatTab:CreateToggle({ Name = "Auto Kill " .. name, CurrentValue = false,
+            Flag = "Combat" .. string.gsub(name, "%W", ""),
+            Callback = function(value) combatEnabled[name] = value end })
+    end
+    CombatTab:CreateToggle({ Name = "Wait for Baby Love", CurrentValue = false,
+        Flag = "CombatWaitBabyLove", Callback = function(value) combatWaitBabyLove = value end })
+    CombatTab:CreateSection("Boss Timers")
+    combatBossTimerReadout = CombatTab:CreateParagraph({ Title = "Boss Timers",
+        Content = "Waiting for monster spawners and cooldown data" })
+    CombatTab:CreateSection("Mob Timers")
+    combatMobTimerReadout = CombatTab:CreateParagraph({ Title = "Mob Timers",
+        Content = "Waiting for monster spawners and cooldown data" })
+end
+buildCombatControls()
+
+combatMonsterTools = nil
+combatStatCache = nil
+combatClock = nil
+combatCurrent = nil
+combatKillAt = {}
+combatSkipUntil = {}
+combatLastBossTimerText = nil
+combatLastMobTimerText = nil
+
+function combatModulesReady()
+    local storage = game:GetService("ReplicatedStorage")
+    if not combatMonsterTools then
+        local source = storage:FindFirstChild("ClientMonsterTools")
+        if source then
+            local ok, result = pcall(require, source)
+            if ok and type(result) == "table" then combatMonsterTools = result end
+        end
+    end
+    if not combatStatCache then
+        local source = storage:FindFirstChild("ClientStatCache")
+        if source then
+            local ok, result = pcall(require, source)
+            if ok and type(result) == "table" then combatStatCache = result end
+        end
+    end
+    if not combatClock then
+        local source = storage:FindFirstChild("OsTime")
+        if source then
+            local ok, result = pcall(require, source)
+            if ok and type(result) == "function" then combatClock = result end
+        end
+    end
+    return combatMonsterTools and combatStatCache and combatClock
+end
+
+function combatSpawnerType(spawner)
+    local value = spawner and spawner:FindFirstChild("MonsterType")
+    return value and value:IsA("StringValue") and value.Value or nil
+end
+
+function combatRemaining(spawner, stats, now)
+    if not spawner or not stats or not now then return nil end
+    local ok, cooldown = pcall(combatMonsterTools.GetSpawnerCooldown, spawner.Name)
+    if not ok or type(cooldown) ~= "number" then return nil end
+    local killed = stats.MonsterTimes and tonumber(stats.MonsterTimes[spawner.Name])
+    if not killed then return 0 end
+    return math.max(0, killed + cooldown - now)
+end
+
+function combatSpawnerSnapshot()
+    if not combatModulesReady() then return nil end
+    local folder = workspace:FindFirstChild("MonsterSpawners")
+    if not folder then return nil end
+    local statsOk, stats = pcall(function() return combatStatCache:Get() end)
+    local timeOk, now = pcall(combatClock)
+    if not statsOk or type(stats) ~= "table" or not timeOk or type(now) ~= "number" then return nil end
+    local rows = {}
+    for _, spawner in ipairs(folder:GetChildren()) do
+        local kind = combatSpawnerType(spawner)
+        if kind and combatEnabled[kind] ~= nil then
+            table.insert(rows, { spawner = spawner, kind = kind,
+                remaining = combatRemaining(spawner, stats, now) })
+        end
+    end
+    table.sort(rows, function(a, b)
+        if a.kind == b.kind then return a.spawner.Name < b.spawner.Name end
+        return a.kind < b.kind
+    end)
+    return rows
+end
+
+function combatTimerText(bosses)
+    local rows = combatSpawnerSnapshot()
+    if not rows then return "Spawner or cooldown data unavailable" end
+    local lines = {}
+    for _, row in ipairs(rows) do
+        local isBoss = row.kind == "Coconut Crab" or row.kind == "King Beetle"
+            or row.kind == "Tunnel Bear"
+        if isBoss == bosses then
+            local status = row.remaining == nil and "Unavailable"
+                or row.remaining <= 0 and "Ready" or formatDuration(row.remaining)
+            table.insert(lines, row.kind .. " • " .. row.spawner.Name .. "  " .. status)
+        end
+    end
+    if bosses then table.insert(lines, "Vicious Bee • no fixed timer") end
+    if #lines == 0 then return "No supported monster spawners found" end
+    return table.concat(lines, "\n")
+end
+
+task.spawn(function()
+    while tokenHubAlive do
+        if CombatTab.scroll.Visible then
+            local bossOk, bosses = pcall(combatTimerText, true)
+            local mobOk, mobs = pcall(combatTimerText, false)
+            if bossOk and bosses ~= combatLastBossTimerText and combatBossTimerReadout then
+                combatLastBossTimerText = bosses
+                combatBossTimerReadout:Set({ Title = "Boss Timers", Content = bosses })
+            end
+            if mobOk and mobs ~= combatLastMobTimerText and combatMobTimerReadout then
+                combatLastMobTimerText = mobs
+                combatMobTimerReadout:Set({ Title = "Mob Timers", Content = mobs })
+            end
+        end
+        task.wait(1)
+    end
+end)
+
+task.spawn(function()
+    local events = game:GetService("ReplicatedStorage"):WaitForChild("Events")
+    local remote = events:WaitForChild("ServerMonsterEvent")
+    if not remote:IsA("RemoteEvent") then return end
+    tokenHubConnect(remote.OnClientEvent, function(packet)
+        if type(packet) ~= "table" or packet.Action ~= "Kill" then return end
+        if packet.Spawner then combatKillAt[packet.Spawner] = os.clock() end
+        local packetKind = type(packet.MonsterType) == "string" and string.lower(packet.MonsterType) or ""
+        if combatCurrent and string.find(packetKind, string.lower(combatCurrent.kind), 1, true)
+            and (not combatCurrent.spawner or packet.Spawner == combatCurrent.spawner.Name) then
+            combatCurrent.confirmed = true
+        end
+    end)
+end)
 ConfigTab:CreateSection("Saved Configs")
 configProfilesReady = false
 configProfileNames = {}
@@ -6464,6 +6936,8 @@ nectarPlan = {
 }
 
 PlantersTab:CreateSection("Auto")
+PlantersTab:CreateToggle({ Name = "Gather Interrupt", CurrentValue = true,
+    Flag = "PlanterGatherInterrupt", Callback = function(value) gatherInterrupt.planter = value end })
 
 PlantersTab:CreateToggle({
     Name = "Auto Planters",
@@ -6474,6 +6948,7 @@ PlantersTab:CreateToggle({
         if not Value then
             planterPlacementTrip = nil
             planterClaimPending = nil
+            planterClaimTripId = nil
             planterLinkStay = nil
             if typeof(resetFieldReturn) == "function" then resetFieldReturn() end
         end
@@ -6909,6 +7384,7 @@ function servicePlanters(humanoid, root)
         end
         if readable and not stillOwned then
             planterClaimPending = nil
+            planterClaimTripId = nil
             planterFirstObservedAt[tonumber(pending.actorId) or pending.actorId] = nil
             if pending.field and flowerZones:FindFirstChild(pending.field) then
                 planterLinkStay = { field = pending.field, actorId = pending.actorId }
@@ -6918,6 +7394,7 @@ function servicePlanters(humanoid, root)
             diagnosticLog("planter-claim-field", "Planter claim observed, but its field is unavailable", 5)
         elseif now - pending.sentAt >= 12 then
             planterClaimPending = nil
+            planterClaimTripId = nil
             diagnosticLog("planter-claim-pending", "Planter claim not confirmed by owned planter data; will retry", 5)
         else
             return true
@@ -6954,6 +7431,7 @@ function servicePlanters(humanoid, root)
         local claimByHours = observedHours >= (planterClaimHours or 24)
         local pos = planterRecordPosition(record)
         if (claimByPercent or claimByHours) and pos then
+            planterClaimTripId = tostring(record.ActorID)
             local claimField = planterRecordFieldName(record)
             if not claimField then
                 diagnosticLog("planter-claim-field", "Owned planter field is unavailable; waiting before claim", 5)
@@ -6978,6 +7456,7 @@ function servicePlanters(humanoid, root)
             return true
         end
     end
+    planterClaimTripId = nil
     if #owned >= 3 then
         planterPlacementTrip = nil
         return false
@@ -7242,6 +7721,8 @@ end
 
 function buildQuestControls()
 QuestTab:CreateSection("Quest Settings")
+QuestTab:CreateToggle({ Name = "Gather Interrupt", CurrentValue = true,
+    Flag = "QuestGatherInterrupt", Callback = function(value) gatherInterrupt.quest = value end })
 QuestTab:CreateToggle({
     Name = "Auto Quest", CurrentValue = false, Flag = "AutoQuest",
     Callback = function(value) questAuto = value end
@@ -7578,6 +8059,7 @@ function questUpdateField()
     end
     -- A selected precise trio or optional stand owns its field until it ends.
     if preciseFarm and (preciseFarm.taskGoal or preciseFarm.standTarget) then return end
+    if gatherInterrupt.quest == false and gatherTaskActive() then return end
     local now = os.clock()
     if now < questTaskScanAt then return end
     questTaskScanAt = now + 1
@@ -8050,6 +8532,8 @@ convertFullSince = nil
 
 -- Wealth Clock position: workspace.Toys["Wealth Clock"].Platform.Circle
 ToysTab:CreateSection("Collect")
+ToysTab:CreateToggle({ Name = "Gather Interrupt", CurrentValue = true,
+    Flag = "ToyGatherInterrupt", Callback = function(value) gatherInterrupt.toy = value end })
 
 pendingToy = nil
 toyCollect = {}
@@ -10082,7 +10566,7 @@ function honeyBreakdownText()
                 if index > 12 then
                     break
                 end
-                table.insert(lines, string.format('  <font color="#FFFFFF">%s</font>  <font color="#B8B0C6">%s � %.1f%%</font>', escape(row.name), formatAbbrev(row.amount), row.amount / bucket.total * 100))
+                table.insert(lines, string.format('  <font color="#FFFFFF">%s</font>  <font color="#B8B0C6">%s · %.1f%%</font>', escape(row.name), formatAbbrev(row.amount), row.amount / bucket.total * 100))
             end
         end
         table.insert(lines, "")
@@ -10094,17 +10578,17 @@ function honeyBreakdownText()
         return string.format("%.1f%%", part / whole * 100)
     end
     table.insert(lines, heading("Critical hits"))
-    table.insert(lines, string.format("Crit rate  �  %s (%d/%d)", percent(critStats.crits, critStats.hits), critStats.crits, critStats.hits))
-    table.insert(lines, "Crit pollen  �  " .. formatAbbrev(critStats.critPollen))
-    table.insert(lines, string.format("Super crit rate  �  %s (%d/%d)", percent(critStats.supers, critStats.hits), critStats.supers, critStats.hits))
-    table.insert(lines, "Super crit pollen  �  " .. formatAbbrev(critStats.superPollen))
+    table.insert(lines, string.format("Crit rate  ·  %s (%d/%d)", percent(critStats.crits, critStats.hits), critStats.crits, critStats.hits))
+    table.insert(lines, "Crit pollen  ·  " .. formatAbbrev(critStats.critPollen))
+    table.insert(lines, string.format("Super crit rate  ·  %s (%d/%d)", percent(critStats.supers, critStats.hits), critStats.supers, critStats.hits))
+    table.insert(lines, "Super crit pollen  ·  " .. formatAbbrev(critStats.superPollen))
     table.insert(lines, "")
     table.insert(lines, heading("Goo"))
-    table.insert(lines, "Extra honey  �  " .. formatAbbrev(gooHoney))
+    table.insert(lines, "Extra honey  ·  " .. formatAbbrev(gooHoney))
     table.insert(lines, "")
     table.insert(lines, heading("Full bag"))
-    table.insert(lines, "Pollen not stored  �  " .. formatAbbrev(bagWaste.pollen))
-    table.insert(lines, "Honey gained while full  �  " .. formatAbbrev(bagWaste.honey))
+    table.insert(lines, "Pollen not stored  ·  " .. formatAbbrev(bagWaste.pollen))
+    table.insert(lines, "Honey gained while full  ·  " .. formatAbbrev(bagWaste.honey))
     return table.concat(lines, "\n")
 end
 
@@ -11615,6 +12099,31 @@ function collectToy(humanoid, root, name)
     return true
 end
 
+toyTaskName = nil
+function serviceToys(humanoid, root)
+    if not toyTaskName then
+        local candidate = toyToCollect()
+        if not candidate or not gatherMayInterrupt("toy", false) then return false end
+        toyTaskName = candidate
+    end
+    local name = toyTaskName
+    if (name ~= "Sticker Stack" and not toyCollect[name])
+        or (name == "Sticker Stack" and not autoStickerStack) then
+        toyTaskName = nil
+        return false
+    end
+    if collectToy(humanoid, root, name) then
+        explainDecision("Toy", "collecting " .. name)
+        return true
+    end
+    toyTaskName = nil
+    if not toySeenCooldown[name] or toySeenCooldown[name] <= os.clock() then
+        toyNextAt[name] = os.clock() + 10
+        diagnosticLog("toy-unavailable-" .. name, "Toy unavailable or not confirmed | " .. name, 10)
+    end
+    return false
+end
+
 claimHiveSent = 0
 claimHiveArrived = 0
 
@@ -12568,6 +13077,7 @@ function farmDecision(humanoid, root)
         end
     end
     if stopEverything or not autoFarm then
+        if combatCurrent then combatCancel(root, "farming stopped") end
         clearSmileyTrip()
         resetFieldReturn()
         if typeof(preciseClearMotion) == "function" then
@@ -12581,6 +13091,7 @@ function farmDecision(humanoid, root)
         return
     end
     if autoMagicBean then
+        if combatCurrent then combatCancel(root, "Magic Bean mode") end
         clearSmileyTrip()
         holdMagicBeanMode(humanoid, root)
         explainDecision("Magic Bean", "standing still and placing only Magic Beans every 5.1 seconds")
@@ -12629,6 +13140,10 @@ function farmDecision(humanoid, root)
             faceTowardFlame(humanoid, root)
             return
         end
+    end
+    if serviceCombat(humanoid, root, true) then
+        releaseStandForPriority()
+        return
     end
     questUpdateField()
     local zone = getSelectedZone()
@@ -12680,14 +13195,28 @@ function farmDecision(humanoid, root)
     end
     -- After a confirmed claim, keep farming its field until a Token Link Collect
     -- packet for a token spawned in that field arrives. Do not start another planter trip.
-    if autoPlanters and not boostMode and not planterLinkStay and servicePlanters(humanoid, root) then
+    if autoPlanters and not boostMode and not planterLinkStay
+        and gatherMayInterrupt("planter", planterPlacementTrip or planterClaimPending
+            or planterPendingPlacement or planterClaimTripId)
+        and servicePlanters(humanoid, root) then
         releaseStandForPriority()
         resetFieldReturn()
         explainDecision("Planters", "visiting an owned mature planter or carrying out the highest-priority nectar assignment")
         faceTowardFlame(humanoid, root)
         return
     end
-    if questAuto and not boostMode and serviceQuestNPC(humanoid, root) then
+    if serviceCombat(humanoid, root, false) then
+        releaseStandForPriority()
+        return
+    end
+    if questAuto and not boostMode
+        and gatherMayInterrupt("quest", questNPCTarget or questNPCPending)
+        and serviceQuestNPC(humanoid, root) then
+        releaseStandForPriority()
+        resetFieldReturn()
+        return
+    end
+    if not boostMode and serviceToys(humanoid, root) then
         releaseStandForPriority()
         resetFieldReturn()
         return
@@ -12787,6 +13316,7 @@ tokenHubConnect(RunService.Heartbeat, function(delta)
     local heartbeatStarted = os.clock()
     travelThisFrame = false
     preciseWalkingThisFrame = false
+    combatMovingThisFrame = false
     runExtras(delta)
     local now = os.clock()
     local senseStarted = os.clock()
@@ -12879,7 +13409,8 @@ tokenHubConnect(RunService.Heartbeat, function(delta)
         end
     end
     perfMeasure("readout", readoutStarted)
-    if not travelThisFrame and not preciseWalkingThisFrame and not convertingHome and not magicBeanHeldRoot then
+    if not travelThisFrame and not preciseWalkingThisFrame and not combatMovingThisFrame
+        and not convertingHome and not magicBeanHeldRoot then
         local _, idleRoot = getCharacter()
         if idleRoot and (travelGoal or typeof(travelTween) == "Instance" or idleRoot.Anchored or travelNoclip) then
             releaseTravel(idleRoot)
