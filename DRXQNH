@@ -2953,7 +2953,8 @@ end
 
 function setTravelNoclip(on)
     local character = player.Character
-    if character ~= noclipCharacter then
+    local changedCharacter = character ~= noclipCharacter
+    if changedCharacter then
         repairCharacterCollide(character)
         noclipCharacter = character
         noclipParts = {}
@@ -2967,7 +2968,8 @@ function setTravelNoclip(on)
     end
     for _, item in ipairs(noclipParts) do
         if item.part.Parent then
-            item.part.CanCollide = on and false or item.collide
+            local desired = on and false or item.collide
+            if item.part.CanCollide ~= desired then item.part.CanCollide = desired end
         end
     end
     travelNoclip = on
@@ -5297,9 +5299,17 @@ function drxRound(parent, radius)
     drxMake("UICorner", { CornerRadius = radius or drxTheme.radius }, parent)
 end
 
+drxActiveTweens = setmetatable({}, { __mode = "k" })
+
 function drxAnimate(object, properties, duration)
     if not object or not object.Parent then return end
+    local previous = drxActiveTweens[object]
+    if previous then previous:Cancel() end
     local tween = TweenService:Create(object, duration and TweenInfo.new(duration, Enum.EasingStyle.Quart, Enum.EasingDirection.Out) or drxTheme.tween, properties)
+    drxActiveTweens[object] = tween
+    tween.Completed:Once(function()
+        if drxActiveTweens[object] == tween then drxActiveTweens[object] = nil end
+    end)
     tween:Play()
     return tween
 end
@@ -5309,11 +5319,22 @@ function drxRelayoutSection(section, animate)
     section.contentHeight = section.contentLayout.AbsoluteContentSize.Y + 10
     local targetContent = section.expanded and section.contentHeight or 0
     local targetHolder = drxTheme.headerHeight + (section.expanded and section.contentHeight + 4 or 0)
-    if section.contentTween then section.contentTween:Cancel() end
-    if section.holderTween then section.holderTween:Cancel() end
-    if animate then
+    local sameTarget = section.targetContent == targetContent and section.targetHolder == targetHolder
+    if not animate and sameTarget and section.animating then return end
+    section.targetContent = targetContent
+    section.targetHolder = targetHolder
+    if animate or section.animating then
+        section.tweenVersion = (section.tweenVersion or 0) + 1
+        local version = section.tweenVersion
+        section.animating = true
         section.contentTween = drxAnimate(section.content, { Size = UDim2.new(1, 0, 0, targetContent) })
         section.holderTween = drxAnimate(section.holder, { Size = UDim2.new(1, -8, 0, targetHolder) })
+        local holderTween = section.holderTween
+        if holderTween then
+            holderTween.Completed:Once(function()
+                if section.tweenVersion == version and section.holderTween == holderTween then section.animating = false end
+            end)
+        end
     else
         section.content.Size = UDim2.new(1, 0, 0, targetContent)
         section.holder.Size = UDim2.new(1, -8, 0, targetHolder)
@@ -5458,7 +5479,9 @@ function drxCreateSlider(tab, settings)
         local width = math.max(track.AbsoluteSize.X, 1)
         local fraction = math.clamp((input.Position.X - track.AbsolutePosition.X) / width, 0, 1)
         local rawValue = control.Range[1] + fraction * (control.Range[2] - control.Range[1])
-        control:Set(rawValue)
+        local step = math.max(tonumber(control.Increment) or 1, 0.000001)
+        local rounded = math.clamp(control.Range[1] + math.floor((rawValue - control.Range[1]) / step + 0.5) * step, control.Range[1], control.Range[2])
+        if control.Value ~= rounded then control:Set(rawValue) end
         -- Keep the thumb and fill under the pointer; only the saved value and
         -- callback use the nearest configured step.
         control.fill.Size = UDim2.new(fraction, 0, 1, 0)
@@ -5704,7 +5727,7 @@ function drxCreateSection(tab, name)
     drxListen(header.MouseButton1Click, function()
         section.expanded = not section.expanded
         content.Visible = true
-        TweenService:Create(arrow, drxTheme.tween, { Rotation = section.expanded and 0 or -90 }):Play()
+        drxAnimate(arrow, { Rotation = section.expanded and 0 or -90 })
         drxRelayoutSection(section, true)
         task.delay(drxTheme.tween.Time, function() if not section.expanded and content.Parent then content.Visible = false end end)
     end)
@@ -5729,7 +5752,7 @@ function DRXQNHUI:CreateWindow(settings)
     self.panel = drxMake("Frame", { Name = "Panel", AnchorPoint = Vector2.new(0.5, 0.5), Size = UDim2.fromOffset(700, 510), Position = UDim2.fromScale(0.5, 0.5), BackgroundColor3 = drxTheme.window, BorderSizePixel = 0 }, self.gui)
     drxRound(self.panel, drxTheme.panelRadius)
     self.scale = drxMake("UIScale", { Scale = 0.985 }, self.panel)
-    TweenService:Create(self.scale, drxTheme.tween, { Scale = 1 }):Play()
+    drxAnimate(self.scale, { Scale = 1 })
     self.titleBar = drxMake("Frame", { Size = UDim2.new(1, 0, 0, 50), BackgroundColor3 = drxTheme.purple, BorderSizePixel = 0 }, self.panel)
     self.titleBar.Active = true
     drxRound(self.titleBar)
@@ -5792,7 +5815,7 @@ function DRXQNHUI:CreateWindow(settings)
     drxListen(UserInputService.InputBegan, function(input, processed)
         if not processed and input.KeyCode == Enum.KeyCode.K then
             self.gui.Enabled = not self.gui.Enabled
-            if self.gui.Enabled then self.scale.Scale = 0.985; TweenService:Create(self.scale, drxTheme.tween, { Scale = 1 }):Play() end
+            if self.gui.Enabled then self.scale.Scale = 0.985; drxAnimate(self.scale, { Scale = 1 }) end
         end
     end)
     self.resize = function()
