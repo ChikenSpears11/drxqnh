@@ -5857,7 +5857,7 @@ function drxCreateSection(tab, name)
         TextXAlignment = Enum.TextXAlignment.Left, AutoButtonColor = false
     }, holder)
     drxRound(header)
-    local keepOpen = tab.name == "Home" or tab.name == "Stats" or tab.name == "Debug" or tab.name == "Webhook"
+    local keepOpen = tab.name == "Home" or tab.name == "Stats" or tab.name == "Debug" or tab.name == "Config"
         or (tab.name == "Farming" and name == "Autofarm")
     local arrow = drxMake("Frame", { Name = "Arrow", Size = UDim2.fromOffset(18, 18), Position = UDim2.new(1, -28, 0.5, -9), BackgroundTransparency = 1, Rotation = keepOpen and 0 or -90 }, header)
     for _, segment in ipairs({ {6, 9, 45}, {12, 9, -45} }) do
@@ -6154,6 +6154,19 @@ function drxConfigPath(name)
     return configFolderPath() .. "/" .. name .. ".json"
 end
 
+function drxConfigFileExists(name)
+    local path = drxConfigPath(drxConfigSafeName(name))
+    if type(isfile) == "function" then
+        local ok, exists = pcall(isfile, path)
+        if ok then return exists == true end
+    end
+    if type(readfile) == "function" then
+        local ok = pcall(readfile, path)
+        return ok
+    end
+    return table.find(drxListConfigProfiles(), drxConfigSafeName(name)) ~= nil
+end
+
 function drxConfigSnapshot(values)
     local snapshot = {}
     for flag, value in pairs(values or {}) do
@@ -6234,8 +6247,7 @@ function drxCreateConfigProfile()
         if configStatusReadout then configStatusReadout:Set("Enter a config name first") end
         return
     end
-    local path = drxConfigPath(name)
-    if type(isfile) == "function" and isfile(path) then
+    if drxConfigFileExists(name) then
         if configStatusReadout then configStatusReadout:Set(name .. " already exists; choose another name") end
         return
     end
@@ -6248,6 +6260,53 @@ function drxCreateConfigProfile()
     drxRefreshConfigProfiles(name)
     drxSaveConfiguration()
     if configStatusReadout then configStatusReadout:Set("Created " .. name .. " from current settings") end
+end
+
+function drxRenameActiveConfig()
+    local newName = drxConfigSafeName(configNameInput and configNameInput.Value)
+    local oldName = drxConfigSafeName(activeConfigName)
+    if newName == "" then
+        if configStatusReadout then configStatusReadout:Set("Enter a config name first") end
+        return
+    end
+    if oldName == "" then
+        if configStatusReadout then configStatusReadout:Set("There is no active config to rename") end
+        return
+    end
+    if string.lower(newName) == string.lower(oldName) then
+        if configStatusReadout then configStatusReadout:Set("That is already the active config name") end
+        return
+    end
+    if drxConfigFileExists(newName) then
+        if configStatusReadout then configStatusReadout:Set(newName .. " already exists; choose another name") end
+        return
+    end
+
+    local deleteConfigFile = delfile or deletefile
+    if type(deleteConfigFile) ~= "function" then
+        if configStatusReadout then configStatusReadout:Set("Rename is unavailable because file deletion is not supported") end
+        return
+    end
+    if not drxConfigFileExists(oldName) then
+        if configStatusReadout then configStatusReadout:Set("Could not find the active config file") end
+        return
+    end
+    if not drxSaveProfileSnapshot(newName, DRXQNHUI.flagValues) then
+        if configStatusReadout then configStatusReadout:Set("Could not save the renamed config") end
+        return
+    end
+    local removed, removeResult = pcall(deleteConfigFile, drxConfigPath(oldName))
+    if not removed or removeResult == false then
+        pcall(deleteConfigFile, drxConfigPath(newName))
+        if configStatusReadout then configStatusReadout:Set("Rename failed; the active config was kept") end
+        return
+    end
+
+    activeConfigName = newName
+    DRXQNHUI.flagValues.ConfigProfile = newName
+    drxRefreshConfigProfiles(newName)
+    drxSaveConfiguration()
+    if configStatusReadout then configStatusReadout:Set("Renamed " .. oldName .. " to " .. newName) end
 end
 
 function drxExportConfigClipboard()
@@ -6274,15 +6333,16 @@ configProfileDropdown = ConfigTab:CreateDropdown({
     end
 })
 configNameInput = ConfigTab:CreateInput({
-    Name = "New Config Name",
-    PlaceholderText = "Example: Boosting",
+    Name = "Config Name",
+    PlaceholderText = "Name for a new or renamed config",
     CurrentValue = "",
     RemoveTextAfterFocusLost = false,
     Flag = "ConfigName"
 })
 ConfigTab:CreateButton({ Name = "Create New Config", Callback = drxCreateConfigProfile })
+ConfigTab:CreateButton({ Name = "Rename Active Config", Callback = drxRenameActiveConfig })
 ConfigTab:CreateButton({ Name = "Export Config to Clipboard", Callback = drxExportConfigClipboard })
-configStatusReadout = ConfigTab:CreateParagraph({ Title = "Config Status", Content = "Default profile will use your current saved settings" })
+configStatusReadout = ConfigTab:CreateParagraph({ Title = "Config Status", Content = "Choose a config or create one from your current settings" })
 
 smileyWaitBoost = false
 smileyMinDupes = 5
@@ -8709,6 +8769,28 @@ if smileyDupeSlider then
         smileyDupeSlider:Set(5)
     end)
 end
+
+function drxInitializeConfigProfiles()
+    local currentName = drxConfigSafeName(DRXQNHUI.flagValues.ConfigProfile)
+    local defaultCreated = false
+    if not drxConfigFileExists("Default") then
+        defaultCreated = drxSaveProfileSnapshot("Default", DRXQNHUI.flagValues)
+    end
+    if currentName == "" or not drxConfigFileExists(currentName) then currentName = "Default" end
+    activeConfigName = currentName
+    DRXQNHUI.flagValues.ConfigProfile = currentName
+    drxRefreshConfigProfiles(currentName)
+    configProfilesReady = true
+    if configStatusReadout then
+        if defaultCreated then
+            configStatusReadout:Set("Default was created from your current saved settings")
+        else
+            configStatusReadout:Set("Active config: " .. currentName .. "; changes save automatically")
+        end
+    end
+end
+
+drxInitializeConfigProfiles()
 
 function syncFieldOptions()
     local names = getFieldNames()
