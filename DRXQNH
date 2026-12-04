@@ -66,6 +66,50 @@ if type(queueTeleportScript) == "function" then
     pcall(queueTeleportScript, queuedTeleportScript)
 end
 
+wifiReconnectPlaceId = game.PlaceId
+wifiReconnectJobId = game.JobId
+wifiReconnectPending = false
+wifiReconnectRunning = false
+wifiReconnectLastAt = 0
+wifiReconnectService = game:GetService("TeleportService")
+
+function requestWifiReconnect()
+    if not tokenHubAlive then return end
+    wifiReconnectPending = true
+    if wifiReconnectRunning then return end
+    wifiReconnectRunning = true
+    task.spawn(function()
+        while tokenHubAlive and wifiReconnectPending do
+            local now = os.clock()
+            if now - wifiReconnectLastAt >= 8 then
+                wifiReconnectLastAt = now
+                local reconnected = pcall(function()
+                    wifiReconnectService:TeleportReconnect()
+                end)
+                if not reconnected and wifiReconnectPlaceId and wifiReconnectJobId ~= "" then
+                    pcall(function()
+                        wifiReconnectService:TeleportToPlaceInstance(wifiReconnectPlaceId, wifiReconnectJobId, player)
+                    end)
+                end
+            end
+            task.wait(1)
+        end
+        wifiReconnectRunning = false
+    end)
+end
+
+pcall(function()
+    wifiNetworkClient = game:GetService("NetworkClient")
+    tokenHubConnect(wifiNetworkClient.ConnectionFailed, function()
+        requestWifiReconnect()
+    end)
+    tokenHubConnect(wifiNetworkClient.ConnectionAccepted, function()
+        wifiReconnectPending = false
+        wifiReconnectPlaceId = game.PlaceId
+        wifiReconnectJobId = game.JobId
+    end)
+end)
+
 tokenHubConnect(player.Idled, function()
     local virtualUser = game:GetService("VirtualUser")
     virtualUser:CaptureController()
