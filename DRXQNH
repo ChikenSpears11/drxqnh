@@ -8554,6 +8554,7 @@ function forgetDupedToken(...)
             local id = value.ID or value.Id or value.id
             if id ~= nil then
                 dupedTokens[tostring(id)] = nil
+                if smileyAttemptedUntil then smileyAttemptedUntil[tostring(id)] = nil end
                 return
             end
             for _, item in pairs(value) do
@@ -8563,6 +8564,7 @@ function forgetDupedToken(...)
         end
         if typeof(value) == "number" or typeof(value) == "string" then
             dupedTokens[tostring(value)] = nil
+            if smileyAttemptedUntil then smileyAttemptedUntil[tostring(value)] = nil end
         end
     end
     for index = 1, select("#", ...) do
@@ -10777,26 +10779,66 @@ function inspireIsLow()
     return seconds ~= nil and seconds <= 2
 end
 
+smileyTrip = { id = nil, field = nil, arrivedAt = nil }
+smileyAttemptedUntil = {}
+
+function clearSmileyTrip()
+    smileyTrip.id = nil
+    smileyTrip.field = nil
+    smileyTrip.arrivedAt = nil
+end
+
 function grabSmiley(humanoid, root)
-    if not collectDupedTokens or countDupedInField() < (smileyMinDupes or 5) or not inspireIsLow() then
+    if not collectDupedTokens then
+        clearSmileyTrip()
         return false
     end
-    local smiley, smileyDist, outside, outsideDist = nil, math.huge, nil, math.huge
-    for _, entry in pairs(dupedTokens) do
-        if entry.name == "Smiley" and dupedWanted(entry) then
-            local dist = flatDist(root.Position, entry.pos)
-            if insideMarkRadius(entry.pos) and dist < smileyDist then
-                smiley = entry
-                smileyDist = dist
-            elseif not insideMarkRadius(entry.pos) and dist < outsideDist then
-                outside = entry
-                outsideDist = dist
+    local smiley = smileyTrip.id and dupedTokens[smileyTrip.id] or nil
+    if smileyTrip.id then
+        if not smiley or smiley.name ~= "Smiley" or not dupedWanted(smiley) or smileyTrip.field ~= selectedFieldName then
+            clearSmileyTrip()
+            return false
+        end
+    else
+        if countDupedInField() < (smileyMinDupes or 5) or not inspireIsLow() then
+            return false
+        end
+        local now = os.clock()
+        for id, retryAt in pairs(smileyAttemptedUntil) do
+            if retryAt <= now then smileyAttemptedUntil[id] = nil end
+        end
+        local smileyDist, outside, outsideDist = math.huge, nil, math.huge
+        for _, entry in pairs(dupedTokens) do
+            if entry.name == "Smiley" and dupedWanted(entry) and now >= (smileyAttemptedUntil[entry.id] or 0) then
+                local dist = flatDist(root.Position, entry.pos)
+                if insideMarkRadius(entry.pos) and dist < smileyDist then
+                    smiley = entry
+                    smileyDist = dist
+                elseif not insideMarkRadius(entry.pos) and dist < outsideDist then
+                    outside = entry
+                    outsideDist = dist
+                end
             end
         end
+        smiley = smiley or outside
+        if not smiley then return false end
+        smileyTrip.id = smiley.id
+        smileyTrip.field = selectedFieldName
+        smileyTrip.arrivedAt = nil
     end
-    smiley = smiley or outside
-    if not smiley then
-        return false
+    local distance = flatDist(root.Position, smiley.pos)
+    if distance <= 4 then
+        smileyTrip.arrivedAt = smileyTrip.arrivedAt or os.clock()
+        if os.clock() - smileyTrip.arrivedAt >= 1 then
+            -- DupedTokenDestroy confirms removal. If that packet is missed,
+            -- release a completed approach after a bounded dwell; retry this
+            -- ID later if it remains rather than claiming it was collected.
+            smileyAttemptedUntil[smiley.id] = os.clock() + 2
+            clearSmileyTrip()
+            return false
+        end
+    else
+        smileyTrip.arrivedAt = nil
     end
     steadyMove(humanoid, root, Vector3.new(smiley.pos.X, root.Position.Y, smiley.pos.Z), true)
     return true
@@ -11214,6 +11256,7 @@ function farmDecision(humanoid, root)
         end
     end
     if stopEverything or not autoFarm then
+        clearSmileyTrip()
         returnFieldTarget = nil
         returnFieldName = nil
         if typeof(preciseClearMotion) == "function" then
@@ -11227,16 +11270,25 @@ function farmDecision(humanoid, root)
         return
     end
     if autoMagicBean then
+        clearSmileyTrip()
         holdMagicBeanMode(humanoid, root)
         explainDecision("Magic Bean", "standing still and placing only Magic Beans every 5.1 seconds")
         return
     end
     preciseObservePendingGreen()
     if convertingHome then
+        clearSmileyTrip()
         releaseStandForPriority()
         explainDecision("Convert", "hive conversion is already in progress")
         continueConvert(humanoid, root)
         return
+    end
+    if smileyTrip.id then
+        if grabSmiley(humanoid, root) then
+            explainDecision("Smiley", "finishing the locked Smiley trip before selecting another task")
+            faceTowardFlame(humanoid, root)
+            return
+        end
     end
     local zone = getSelectedZone()
     local fullState, fullSource = pollenFullState()
