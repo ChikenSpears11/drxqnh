@@ -6370,8 +6370,8 @@ function planterTimerLines()
     return #lines > 0 and table.concat(lines, "\n") or "No placed planters detected"
 end
 
--- Planter automation integration points. Wire these to the verified game remotes
--- once their names, arguments, and server responses are known.
+-- Planter remote requests. A successful FireServer call only confirms that the
+-- request was sent; owned planter records must change to confirm the result.
 function planterPlaceRemoteHook(planterName, fieldName)
     local events = game:GetService("ReplicatedStorage"):FindFirstChild("Events")
     local event = events and events:FindFirstChild("PlayerActivesCommand")
@@ -6396,17 +6396,18 @@ function planterHarvestRemoteHook(planterObject)
     if type(planterObject) ~= "table" or planterObject.IsMine ~= true then
         return false, "refusing to claim planter unless IsMine is true"
     end
-    local typeIds = { ["Heat-Treated Planter"] = 4, ["Petal Planter"] = 5, ["Hydroponic Planter"] = 3 }
-    local planterName = tostring(planterObject.Type or "")
-    if not string.find(planterName, "Planter", 1, true) then planterName ..= " Planter" end
-    local typeId = typeIds[planterName]
-    if not typeId then return false, "unsupported planter type: " .. planterName end
+    -- PlanterModelCollect takes the placed planter's ActorID, not a type ID.
+    -- The observed IDs 53, 54 and 55 belong to individual planters and can change.
+    local actorId = tonumber(planterObject.ActorID)
+    if not actorId or actorId < 1 or actorId % 1 ~= 0 then
+        return false, "owned planter has no valid ActorID"
+    end
     local events = game:GetService("ReplicatedStorage"):FindFirstChild("Events")
     local event = events and events:FindFirstChild("PlanterModelCollect")
     if not event or not event:IsA("RemoteEvent") then return false, "PlanterModelCollect unavailable" end
-    local ok, err = pcall(function() event:FireServer(typeId) end)
+    local ok, err = pcall(function() event:FireServer(actorId) end)
     if not ok then return false, tostring(err) end
-    return true, "claim request sent"
+    return true, "claim request sent for ActorID " .. tostring(actorId)
 end
 
 nectarFields = {
@@ -6556,13 +6557,13 @@ function servicePlanters(humanoid, root)
                 return true
             end
             if now >= planterActionAt then
-                local sent = planterHarvestRemoteHook(record)
+                local sent, reason = planterHarvestRemoteHook(record)
                 if sent then
                     planterActionAt = now + 8
-                    consoleLog("Planter claim requested | owned mature planter")
+                    consoleLog("Planter claim requested | ActorID " .. tostring(record.ActorID))
                 else
                     planterActionAt = now + 5
-                    diagnosticLog("planter-claim", "Could not claim owned mature planter | remote request failed", 5)
+                    diagnosticLog("planter-claim", "Could not claim owned mature planter | " .. tostring(reason), 5)
                 end
             end
             return true
