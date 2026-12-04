@@ -7013,6 +7013,156 @@ planterPlanReadout = PlantersTab:CreateParagraph({ Title = "Planned Assignments"
 PlantersTab:CreateSection("Planter Timers")
 planterTimerReadout = PlantersTab:CreateParagraph({ Title = "Placed Planters", Content = "Looking for planters" })
 
+QuestTab:CreateSection("Active Quests")
+questViewSection = QuestTab.currentSection
+questViewStatus = QuestTab:CreateParagraph({ Title = "Quest Status", Content = "Open this tab to load active quests" })
+questViewCards = {}
+questViewStatusText = nil
+questViewModule = nil
+questViewCache = nil
+
+function questViewSetStatus(message)
+    if questViewStatusText == message then return end
+    questViewStatusText = message
+    questViewStatus:Set(message)
+end
+
+function questViewNumber(value)
+    value = tonumber(value)
+    if not value then return "?" end
+    if math.abs(value) >= 1000000 then return formatAbbrev(value) end
+    if value % 1 == 0 then return formatCommas(value) end
+    return string.format("%.1f", value)
+end
+
+function questViewRemove(name)
+    local card = questViewCards[name]
+    if not card then return end
+    questViewCards[name] = nil
+    for index, widget in ipairs(DRXQNHUI.widgets) do
+        if widget == card.widget then
+            table.remove(DRXQNHUI.widgets, index)
+            break
+        end
+    end
+    if card.widget.Holder then card.widget.Holder:Destroy() end
+end
+
+function questViewClear()
+    for name in pairs(questViewCards) do questViewRemove(name) end
+end
+
+function questViewUpdate()
+    if not questViewModule then
+        local source = game:GetService("ReplicatedStorage"):FindFirstChild("Quests")
+        if source then
+            local ok, module = pcall(require, source)
+            if ok and type(module) == "table" then questViewModule = module end
+        end
+    end
+    if not questViewCache then
+        local source = game:GetService("ReplicatedStorage"):FindFirstChild("ClientStatCache")
+        if source then
+            local ok, module = pcall(require, source)
+            if ok and type(module) == "table" then questViewCache = module end
+        end
+    end
+    if not questViewModule or not questViewCache then
+        questViewClear()
+        questViewSetStatus("Quest data is unavailable from the client")
+        return
+    end
+    local ok, stats = pcall(function() return questViewCache:Get() end)
+    if not ok or type(stats) ~= "table" or type(stats.Quests) ~= "table" or type(stats.Quests.Active) ~= "table" then
+        questViewClear()
+        questViewSetStatus("Waiting for active quest data")
+        return
+    end
+
+    local active = {}
+    local seen = {}
+    for _, record in ipairs(stats.Quests.Active) do
+        if type(record) == "table" and type(record.Name) == "string" then
+            local found, definition = pcall(questViewModule.Get, questViewModule, record.Name)
+            if not found then definition = nil end
+            local giver = definition and (definition.NPC or definition.Pool) or nil
+            table.insert(active, { record = record, definition = definition, giver = tostring(giver or "Unknown giver") })
+            seen[record.Name] = true
+        end
+    end
+    table.sort(active, function(a, b)
+        if a.giver == b.giver then return a.record.Name < b.record.Name end
+        return a.giver < b.giver
+    end)
+    for name in pairs(questViewCards) do
+        if not seen[name] then questViewRemove(name) end
+    end
+    questViewSetStatus(#active == 0 and "No active quests" or tostring(#active) .. " active quests")
+
+    for index, entry in ipairs(active) do
+        local name = entry.record.Name
+        local definition = entry.definition
+        local title = entry.giver .. " - " .. name
+        local lines = {}
+        if definition then
+            if type(definition.Description) == "string" and definition.Description ~= "" then
+                table.insert(lines, string.gsub(definition.Description, "<.->", ""))
+            end
+            local tasksOk, tasks = pcall(questViewModule.ResolveTasks, definition, stats)
+            if tasksOk and type(tasks) == "table" then
+                local startValues = type(entry.record.StartValues) == "table" and table.clone(entry.record.StartValues) or {}
+                local progressOk, progress = pcall(function()
+                    return questViewModule:GetProgression(tasks, stats, startValues)
+                end)
+                local ready = progressOk and type(progress) == "table" and #tasks > 0
+                for taskIndex, taskInfo in ipairs(tasks) do
+                    local descriptionOk, description = pcall(questViewModule.GetTaskDescription, stats, taskInfo)
+                    if not descriptionOk or type(description) ~= "string" then description = tostring(taskInfo.Type or "Task") end
+                    description = string.gsub(description, "<.->", "")
+                    local current = progressOk and progress and progress[taskIndex]
+                    if type(current) == "table" then
+                        table.insert(lines, description .. "  " .. questViewNumber(current[2]) .. "/" .. questViewNumber(current[3]))
+                        local fraction = tonumber(current[1])
+                        if not fraction or fraction < 1 then ready = false end
+                    else
+                        table.insert(lines, description .. "  (progress unavailable)")
+                        ready = false
+                    end
+                end
+                if ready then table.insert(lines, "Ready to turn in") end
+            else
+                table.insert(lines, "Task details unavailable")
+            end
+        else
+            table.insert(lines, "Quest definition unavailable")
+        end
+        local content = table.concat(lines, "\n")
+        local card = questViewCards[name]
+        if not card then
+            local previousSection = QuestTab.currentSection
+            QuestTab.currentSection = questViewSection
+            card = { widget = QuestTab:CreateParagraph({ Title = title, Content = content }) }
+            QuestTab.currentSection = previousSection
+            questViewCards[name] = card
+        elseif card.title ~= title or card.content ~= content then
+            card.widget:Set({ Title = title, Content = content })
+        end
+        card.title = title
+        card.content = content
+        card.widget.Holder.LayoutOrder = index + 1
+    end
+end
+
+task.spawn(function()
+    while tokenHubAlive do
+        if QuestTab.scroll.Visible then
+            local ok = pcall(questViewUpdate)
+            if not ok then questViewSetStatus("Quest display is temporarily unavailable") end
+        end
+        task.wait(1)
+    end
+end)
+
 QuestTab:CreateSection("Bears")
 
 -- Paused. Polar Bear position: workspace.NPCs["Polar Bear"].Circle
