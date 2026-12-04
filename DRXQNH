@@ -7406,15 +7406,44 @@ SessionTab:CreateSection("Stop")
 
 stopEverything = false
 
-SessionTab:CreateToggle({
+stopEverythingToggle = SessionTab:CreateToggle({
     Name = "Stop Everything",
     CurrentValue = false,
+    Flag = "StopEverything",
     Callback = function(Value)
         stopEverything = Value
         if Value then
+            local character, root = getCharacter()
+            if root then releaseTravel(root) end
+            if magicBeanHeldRoot then
+                releaseTravel(magicBeanHeldRoot)
+                magicBeanHeldRoot = nil
+            end
+            if preciseFarm and preciseFarm.standTarget then preciseReleaseStand() end
+            if typeof(preciseClearMotion) == "function" then preciseClearMotion() end
+            farmPath = nil
+            farmPathQueue = nil
+            preciseRouteLocked = false
+            preciseStraight = false
+            clearSmileyTrip()
+            resetFieldReturn()
+            planterPlacementTrip = nil
+            planterClaimPending = nil
+            planterLinkStay = nil
+            xflameCamp = false
+            xflameCampUntil = 0
+            if root and root.Parent then
+                local humanoid = root.Parent:FindFirstChildOfClass("Humanoid")
+                if humanoid then humanoid:MoveTo(root.Position) end
+                root.AssemblyLinearVelocity = Vector3.zero
+                root.AssemblyAngularVelocity = Vector3.zero
+            end
             convertingHome = false
             convertMaking = false
             hiveMakeCommand = nil
+            convertHoldUntil = nil
+            convertRemoteAt = nil
+            ai.convertAbort = false
         end
     end
 })
@@ -8462,6 +8491,7 @@ DRXQNHUI:LoadConfiguration()
 if markSurgePrioritySlider and (tonumber(DRXQNHUI.flagValues.PrioMarkSurge) or 200) == 200 then
     markSurgePrioritySlider:Set(5000)
 end
+if stopEverythingToggle then stopEverythingToggle:Set(false) end
 stopEverything = false
 for tokenName in pairs(equalFarmTokens) do
     tokenWeights[tokenName] = 5000
