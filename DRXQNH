@@ -5513,7 +5513,12 @@ function drxCreateDropdown(tab, settings)
     drxRound(head)
     drxText(head, settings.Name, 15, UDim2.fromOffset(10, 0), UDim2.new(0.42, -10, 1, 0))
     local valueLabel = drxText(head, "Select...", 14, UDim2.new(0.42, 0, 0, 0), UDim2.new(0.58, -26, 1, 0), Enum.TextXAlignment.Right)
-    local arrow = drxText(head, "⌄", 16, UDim2.new(1, -26, 0, 0), UDim2.fromOffset(20, 38), Enum.TextXAlignment.Center)
+    -- Draw the chevron from UI frames. The font renders the old glyph as a box.
+    local arrow = drxMake("Frame", { Name = "Arrow", Size = UDim2.fromOffset(18, 18), Position = UDim2.new(1, -26, 0.5, -9), BackgroundTransparency = 1 }, head)
+    for _, segment in ipairs({ {6, 9, 45}, {12, 9, -45} }) do
+        local line = drxMake("Frame", { Size = UDim2.fromOffset(10, 2), Position = UDim2.fromOffset(segment[1], segment[2]), AnchorPoint = Vector2.new(0.5, 0.5), Rotation = segment[3], BackgroundColor3 = drxTheme.text, BorderSizePixel = 0 }, arrow)
+        drxRound(line, UDim.new(1, 0))
+    end
     local optionsFrame = drxMake("ScrollingFrame", { Position = UDim2.fromOffset(4, 42), Size = UDim2.new(1, -8, 0, 0), BackgroundTransparency = 1, Visible = false, ClipsDescendants = true, BorderSizePixel = 0, ScrollBarThickness = 4, ScrollBarImageColor3 = drxTheme.purple, ScrollingDirection = Enum.ScrollingDirection.Y, CanvasSize = UDim2.fromOffset(0, 0) }, item)
     local optionsLayout = drxMake("UIListLayout", { Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder }, optionsFrame)
     control.valueLabel = valueLabel
