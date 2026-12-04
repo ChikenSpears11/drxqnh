@@ -7020,6 +7020,7 @@ questViewCards = {}
 questViewStatusText = nil
 questViewModule = nil
 questViewCache = nil
+questViewClock = nil
 
 function questViewSetStatus(message)
     if questViewStatusText == message then return end
@@ -7067,6 +7068,13 @@ function questViewUpdate()
             if ok and type(module) == "table" then questViewCache = module end
         end
     end
+    if not questViewClock then
+        local source = game:GetService("ReplicatedStorage"):FindFirstChild("OsTime")
+        if source then
+            local ok, clock = pcall(require, source)
+            if ok and type(clock) == "function" then questViewClock = clock end
+        end
+    end
     if not questViewModule or not questViewCache then
         questViewClear()
         questViewSetStatus("Quest data is unavailable from the client")
@@ -7085,9 +7093,28 @@ function questViewUpdate()
         if type(record) == "table" and type(record.Name) == "string" then
             local found, definition = pcall(questViewModule.Get, questViewModule, record.Name)
             if not found then definition = nil end
-            local giver = definition and (definition.NPC or definition.Pool) or nil
-            table.insert(active, { record = record, definition = definition, giver = tostring(giver or "Unknown giver") })
-            seen[record.Name] = true
+            local visible = definition and not definition.Hidden
+            if visible and definition.Expiration then
+                local clockOk, currentTime = false, nil
+                if questViewClock then clockOk, currentTime = pcall(questViewClock) end
+                -- Match the game's quest panel; an unknown clock cannot confirm a seasonal quest is current.
+                visible = clockOk and type(currentTime) == "number"
+                    and type(definition.Expiration) == "number" and currentTime < definition.Expiration
+            end
+            if visible then
+                local giver = definition.NPC or definition.Pool
+                local displayName = definition.DisplayName or record.Name
+                if type(displayName) == "function" then
+                    local displayOk, resolvedName = pcall(displayName, stats)
+                    displayName = displayOk and resolvedName or record.Name
+                end
+                table.insert(active, {
+                    record = record, definition = definition,
+                    giver = tostring(giver or "Unknown giver"),
+                    displayName = tostring(displayName or record.Name)
+                })
+                seen[record.Name] = true
+            end
         end
     end
     table.sort(active, function(a, b)
@@ -7102,7 +7129,7 @@ function questViewUpdate()
     for index, entry in ipairs(active) do
         local name = entry.record.Name
         local definition = entry.definition
-        local title = entry.giver .. " - " .. name
+        local title = entry.giver .. " - " .. entry.displayName
         local lines = {}
         if definition then
             if type(definition.Description) == "string" and definition.Description ~= "" then
