@@ -7053,6 +7053,63 @@ ui.petals = FarmTab:CreateToggle({
     end
 })
 
+FarmTab:CreateSection("Consumables")
+
+autoStinger = true
+stingerNextAt = os.clock() + 10
+
+FarmTab:CreateToggle({
+    Name = "Auto Stinger (10s)",
+    CurrentValue = true,
+    Flag = "AutoStinger10s",
+    Callback = function(Value)
+        autoStinger = Value
+        if Value then stingerNextAt = os.clock() + 10 end
+    end
+})
+
+autoCloudVials = true
+cloudVialCycleAt = os.clock() + 180
+cloudVialNextUseAt = 0
+cloudVialUsesLeft = 0
+
+FarmTab:CreateToggle({
+    Name = "Auto Cloud Vials (3 every 3 min)",
+    CurrentValue = true,
+    Flag = "AutoCloudVials3m",
+    Callback = function(Value)
+        autoCloudVials = Value
+        cloudVialUsesLeft = 0
+        cloudVialCycleAt = os.clock() + 180
+    end
+})
+
+autoJellybeans = false
+jellyBeanNextAt = 0
+
+FarmTab:CreateToggle({
+    Name = "Auto Jellybeans (buff at 15s)",
+    CurrentValue = false,
+    Flag = "AutoJellybeans15s",
+    Callback = function(Value)
+        autoJellybeans = Value
+    end
+})
+
+autoMagicBean = false
+magicBeanNextAt = os.clock() + 5.1
+magicBeanHeldRoot = nil
+
+FarmTab:CreateToggle({
+    Name = "Auto Magic Bean (5.1s)",
+    CurrentValue = false,
+    Flag = "AutoMagicBean5_1s",
+    Callback = function(Value)
+        autoMagicBean = Value
+        if Value then magicBeanNextAt = os.clock() + 5.1 end
+    end
+})
+
 autoConvert = true
 extraClock = 0
 convertNextAt = 0
@@ -7157,102 +7214,6 @@ ToysTab:CreateToggle({
 stickerCooldownReadout = ToysTab:CreateParagraph({
     Title = "Sticker Stack Cooldown",
     Content = "Cooldown shows here after a collect attempt"
-})
-
-ToysTab:CreateSection("Materials")
-
-autoStinger = false
-stingerWaitSeconds = 10
-stingerNextAt = os.clock() + stingerWaitSeconds
-ToysTab:CreateToggle({
-    Name = "Auto Stinger",
-    CurrentValue = false,
-    Flag = "MaterialsAutoStinger",
-    Callback = function(Value)
-        autoStinger = Value
-        if Value then stingerNextAt = os.clock() + stingerWaitSeconds end
-    end
-})
-ToysTab:CreateSlider({
-    Name = "Stinger Wait",
-    Range = { 10, 30 }, Increment = 1, Suffix = " s", CurrentValue = 10,
-    Flag = "MaterialsStingerWait",
-    Callback = function(Value)
-        stingerWaitSeconds = Value
-        if autoStinger then stingerNextAt = os.clock() + Value end
-    end
-})
-
-autoJellybeans = false
-jellyBeanWaitSeconds = 30
-jellyBeanNextAt = 0
-jellyBeanLastUseAt = nil
-function jellyBeanInterval()
-    return jellyBeanWaitSeconds + (jellyBeanWaitSeconds <= 30 and 0.1 or 0)
-end
-ToysTab:CreateToggle({
-    Name = "Auto Jellybeans",
-    CurrentValue = false,
-    Flag = "MaterialsAutoJellybeans",
-    Callback = function(Value)
-        autoJellybeans = Value
-        if Value and jellyBeanLastUseAt then
-            jellyBeanNextAt = math.max(jellyBeanNextAt, jellyBeanLastUseAt + jellyBeanInterval())
-        end
-    end
-})
-ToysTab:CreateSlider({
-    Name = "Jellybeans Wait",
-    Range = { 30, 600 }, Increment = 1, Suffix = " s", CurrentValue = 30,
-    Flag = "MaterialsJellybeansWait",
-    Callback = function(Value)
-        jellyBeanWaitSeconds = Value
-        if jellyBeanLastUseAt then
-            jellyBeanNextAt = math.max(os.clock(), jellyBeanLastUseAt + jellyBeanInterval())
-        end
-    end
-})
-
-autoCloudVials = false
-cloudVialWaitMinutes = 3
-cloudVialCycleAt = os.clock() + cloudVialWaitMinutes * 60
-cloudVialNextUseAt = 0
-cloudVialUsesLeft = 0
-ToysTab:CreateToggle({
-    Name = "Auto Cloud Vials",
-    CurrentValue = false,
-    Flag = "MaterialsAutoCloudVials",
-    Callback = function(Value)
-        autoCloudVials = Value
-        cloudVialUsesLeft = 0
-        cloudVialCycleAt = os.clock() + cloudVialWaitMinutes * 60
-    end
-})
-ToysTab:CreateSlider({
-    Name = "Cloud Vial Cycle",
-    Range = { 3, 30 }, Increment = 1, Suffix = " min", CurrentValue = 3,
-    Flag = "MaterialsCloudVialCycle",
-    Callback = function(Value)
-        cloudVialWaitMinutes = Value
-        cloudVialCycleAt = os.clock() + Value * 60
-    end
-})
-
-autoMagicBean = false
-magicBeanNextAt = os.clock() + 5.1
-magicBeanHeldRoot = nil
-ToysTab:CreateToggle({
-    Name = "Auto Magic Bean",
-    CurrentValue = false,
-    Flag = "MaterialsAutoMagicBean",
-    Callback = function(Value)
-        autoMagicBean = Value
-        if Value then magicBeanNextAt = os.clock() + 5.1 end
-    end
-})
-ToysTab:CreateParagraph({
-    Title = "Material timing",
-    Content = "Jellybeans use a colored buff at 15 seconds or less. Cloud Vials use three per cycle, five seconds apart. Magic Bean stays fixed at 5.1 seconds."
 })
 
 function markTypeText()
@@ -10705,12 +10666,12 @@ function runExtras()
     end
     if not autoStinger and not autoCloudVials and not autoJellybeans then return end
     local stingerDue = autoStinger and now >= stingerNextAt
-    if stingerDue then stingerNextAt = now + stingerWaitSeconds end
+    if stingerDue then stingerNextAt = now + 10 end
 
     if autoCloudVials and cloudVialUsesLeft == 0 and now >= cloudVialCycleAt then
         cloudVialUsesLeft = 3
         cloudVialNextUseAt = now
-        cloudVialCycleAt = now + cloudVialWaitMinutes * 60
+        cloudVialCycleAt = now + 180
     end
     local cloudVialDue = autoCloudVials and cloudVialUsesLeft > 0 and now >= cloudVialNextUseAt
     local jellySeconds = autoJellybeans and jellyBeanSecondsLeft() or nil
@@ -10741,7 +10702,7 @@ function runExtras()
         if ok then
             cloudVialUsesLeft -= 1
             if cloudVialUsesLeft == 0 and cloudVialCycleAt <= now then
-                cloudVialCycleAt = now + cloudVialWaitMinutes * 60
+                cloudVialCycleAt = now + 180
             end
         else
             diagnosticLog("auto-cloud-vial-error", "Auto Cloud Vials | " .. tostring(err), 10)
@@ -10752,8 +10713,7 @@ function runExtras()
         local ok, err = pcall(function()
             command:FireServer({ Name = "Jellybeans" })
         end)
-        if ok then jellyBeanLastUseAt = now end
-        jellyBeanNextAt = now + (ok and jellyBeanInterval() or 5)
+        jellyBeanNextAt = now + (ok and 30 or 5)
         if not ok then
             diagnosticLog("auto-jellybean-error", "Auto Jellybeans | " .. tostring(err), 10)
         end
@@ -11789,4 +11749,3 @@ tokenHubConnect(RunService.Heartbeat, function(delta)
     perfMeasure("heartbeat", heartbeatStarted)
     reportSlowBlocks(os.clock())
 end)
-
