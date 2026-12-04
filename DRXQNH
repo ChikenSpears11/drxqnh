@@ -21,6 +21,7 @@ TweenService = game:GetService("TweenService")
 Players = game:GetService("Players")
 RunService = game:GetService("RunService")
 HttpService = game:GetService("HttpService")
+UserInputService = game:GetService("UserInputService")
 
 player = Players.LocalPlayer
 
@@ -124,9 +125,12 @@ _G.TokenHubCleanup = function()
     local playerGui = player:FindFirstChild("PlayerGui")
     destroyNamed(playerGui, "Rayfield")
     destroyNamed(game:GetService("CoreGui"), "Rayfield")
+    destroyNamed(playerGui, "DRXQNHUI")
+    destroyNamed(game:GetService("CoreGui"), "DRXQNHUI")
     if typeof(gethui) == "function" then
         pcall(function()
             destroyNamed(gethui(), "Rayfield")
+            destroyNamed(gethui(), "DRXQNHUI")
         end)
     end
     if typeof(preciseFarmReset) == "function" then
@@ -3973,14 +3977,16 @@ function preciseContinueAfterTask(humanoid, root)
     return true
 end
 
-function preciseTick(humanoid, root)
+function preciseTick(humanoid, root, handoff)
     preciseRouteLocked = false
     preciseStraight = false
     if not humanoid or not root or not root.Parent then
         preciseClearMotion()
         return false
     end
-    preciseObserve(preciseFarm.taskGroup, preciseFarm.target, preciseFarm.taskSeed)
+    if not handoff then
+        preciseObserve(preciseFarm.taskGroup, preciseFarm.target, preciseFarm.taskSeed)
+    end
     local goal = preciseFarm.taskGoal or currentGoal()
     -- Lock the selected goal and trio until this task is resolved. Transient goal
     -- changes must not abandon a partially activated All Three task.
@@ -4126,7 +4132,8 @@ function preciseTick(humanoid, root)
             return preciseTick(humanoid, root)
         end
         -- Select and start the next member of this same trio in this Heartbeat.
-        return preciseTick(humanoid, root)
+        -- Its group was observed at the start of this decision already.
+        return preciseTick(humanoid, root, true)
     end
     -- Entering the 4.25-stud disk with a 0.75-stud margin advances to the next shot. The
     -- separate green-ring observer may confirm this attempt later; this distance
@@ -4148,7 +4155,7 @@ function preciseTick(humanoid, root)
             preciseFarm.taskSeed = nil
             preciseFarm.postTaskReady = false
         end
-        return preciseTick(humanoid, root)
+        return preciseTick(humanoid, root, true)
     end
     local left = crosshairTimeLeft(target)
     if left ~= nil and left <= 0 then
@@ -5239,10 +5246,613 @@ function statShowResult()
     end
 end
 
--- ===================== RAYFIELD INTERFACE =====================
-Rayfield = loadstring(game:HttpGet("https://sirius.menu/rayfield"))()
+-- ===================== NATIVE INTERFACE =====================
+-- Native Roblox UI built from Vichop's visual system. All shared state is
+-- stored in this script environment to keep chunk-level local registers low.
+drxTheme = {
+    purple = Color3.fromRGB(56, 16, 120),
+    purpleHover = Color3.fromRGB(76, 37, 143),
+    window = Color3.fromRGB(25, 25, 25),
+    section = Color3.fromRGB(34, 34, 34),
+    input = Color3.fromRGB(41, 41, 41),
+    inputHover = Color3.fromRGB(51, 48, 57),
+    text = Color3.fromRGB(255, 255, 255),
+    font = Font.new("rbxasset://fonts/families/Montserrat.json", Enum.FontWeight.Bold),
+    bodyFont = Font.new("rbxasset://fonts/families/Montserrat.json", Enum.FontWeight.Medium),
+    muted = Color3.fromRGB(212, 205, 223),
+    panelRadius = UDim.new(0, 14),
+    radius = UDim.new(0, 10),
+    gap = 8,
+    headerHeight = 36,
+    titleHeight = 50,
+    bodyTextSize = 15,
+    titleTextSize = 20,
+    scrollThickness = 4,
+    tween = TweenInfo.new(0.28, Enum.EasingStyle.Quart, Enum.EasingDirection.Out)
+}
+DRXQNHUI = { flags = {}, widgets = {}, tabs = {}, connections = {}, loaded = false }
 
-    local Window = Rayfield:CreateWindow({
+function drxMake(className, properties, parent)
+    local object = Instance.new(className)
+    for property, value in pairs(properties) do
+        object[property] = value
+    end
+    object.Parent = parent
+    return object
+end
+
+function drxListen(signal, callback)
+    local connection = signal:Connect(callback)
+    table.insert(DRXQNHUI.connections, connection)
+    table.insert(tokenHubConnections, connection)
+    return connection
+end
+
+function drxRound(parent, radius)
+    drxMake("UICorner", { CornerRadius = radius or drxTheme.radius }, parent)
+end
+
+function drxAnimate(object, properties, duration)
+    if not object or not object.Parent then return end
+    local tween = TweenService:Create(object, duration and TweenInfo.new(duration, Enum.EasingStyle.Quart, Enum.EasingDirection.Out) or drxTheme.tween, properties)
+    tween:Play()
+    return tween
+end
+
+function drxRelayoutSection(section, animate)
+    if not section or not section.contentLayout then return end
+    section.contentHeight = section.contentLayout.AbsoluteContentSize.Y + 10
+    local targetContent = section.expanded and section.contentHeight or 0
+    local targetHolder = drxTheme.headerHeight + (section.expanded and section.contentHeight + 4 or 0)
+    if section.contentTween then section.contentTween:Cancel() end
+    if section.holderTween then section.holderTween:Cancel() end
+    if animate then
+        section.contentTween = drxAnimate(section.content, { Size = UDim2.new(1, 0, 0, targetContent) })
+        section.holderTween = drxAnimate(section.holder, { Size = UDim2.new(1, -8, 0, targetHolder) })
+    else
+        section.content.Size = UDim2.new(1, 0, 0, targetContent)
+        section.holder.Size = UDim2.new(1, -8, 0, targetHolder)
+    end
+end
+
+function drxRefreshTabCanvas(tab)
+    if tab and tab.scroll and tab.layout then
+        tab.scroll.CanvasSize = UDim2.fromOffset(0, tab.layout.AbsoluteContentSize.Y + 8)
+    end
+end
+
+function drxSaveConfiguration()
+    if not DRXQNHUI.loaded or DRXQNHUI.saveQueued then return end
+    DRXQNHUI.saveQueued = true
+    task.delay(0.45, function()
+        DRXQNHUI.saveQueued = false
+        if not tokenHubAlive then return end
+        pcall(function()
+            if type(writefile) ~= "function" then return end
+            if type(isfolder) == "function" and type(makefolder) == "function" and not isfolder(DRXQNHUI.folder) then
+                makefolder(DRXQNHUI.folder)
+            end
+            writefile(DRXQNHUI.path, HttpService:JSONEncode(DRXQNHUI.flagValues or {}))
+        end)
+    end)
+end
+
+function drxTrackValue(flag, value)
+    if not flag then return end
+    DRXQNHUI.flagValues = DRXQNHUI.flagValues or {}
+    DRXQNHUI.flagValues[flag] = value
+    drxSaveConfiguration()
+end
+
+function drxAddControl(tab, name, height)
+    if not tab.currentSection then tab:CreateSection("General") end
+    local frame = drxMake("Frame", {
+        Name = "Control_" .. tostring(name or "Item"),
+        Size = UDim2.new(1, -12, 0, height),
+        BackgroundColor3 = drxTheme.input,
+        BorderSizePixel = 0
+    }, tab.currentSection.content)
+    frame.LayoutOrder = #tab.currentSection.content:GetChildren()
+    drxRound(frame)
+    return frame
+end
+
+function drxText(parent, text, size, position, dimensions, align)
+    return drxMake("TextLabel", {
+        Text = tostring(text or ""),
+        Size = dimensions or UDim2.new(1, -20, 1, 0),
+        Position = position or UDim2.fromOffset(10, 0),
+        BackgroundTransparency = 1,
+        FontFace = drxTheme.font,
+        TextSize = size or drxTheme.bodyTextSize,
+        TextColor3 = drxTheme.text,
+        TextXAlignment = align or Enum.TextXAlignment.Left,
+        TextYAlignment = Enum.TextYAlignment.Center,
+        TextWrapped = true
+    }, parent)
+end
+
+function drxNormalizeChoice(value)
+    if type(value) == "table" then return value end
+    if value == nil then return {} end
+    return { value }
+end
+
+function drxSetToggle(control, value, fireCallback)
+    control.Value = value == true
+    local color = control.Value and drxTheme.purple or drxTheme.section
+    local position = control.Value and UDim2.new(1, -21, 0.5, -8) or UDim2.new(0, 3, 0.5, -8)
+    if fireCallback and DRXQNHUI.loaded then
+        drxAnimate(control.track, { BackgroundColor3 = color }, 0.2)
+        drxAnimate(control.knob, { Position = position }, 0.2)
+    else
+        control.track.BackgroundColor3 = color
+        control.knob.Position = position
+    end
+    drxTrackValue(control.Flag, control.Value)
+    if fireCallback and type(control.Callback) == "function" then pcall(control.Callback, control.Value) end
+end
+
+function drxCreateToggle(tab, settings)
+    local item = drxAddControl(tab, settings.Name, 44)
+    drxText(item, settings.Name, 15, UDim2.fromOffset(12, 0), UDim2.new(1, -78, 1, 0))
+    local track = drxMake("TextButton", {
+        Size = UDim2.fromOffset(42, 24), Position = UDim2.new(1, -54, 0.5, -12),
+        BackgroundColor3 = drxTheme.section, BorderSizePixel = 0,
+        Text = "", AutoButtonColor = false
+    }, item)
+    drxRound(track, UDim.new(1, 0))
+    local knob = drxMake("Frame", {
+        Size = UDim2.fromOffset(18, 18), Position = UDim2.new(0, 3, 0.5, -9),
+        BackgroundColor3 = drxTheme.text, BorderSizePixel = 0
+    }, track)
+    drxRound(knob, UDim.new(1, 0))
+    local control = { Value = settings.CurrentValue == true, Flag = settings.Flag or settings.Name, Callback = settings.Callback, track = track, knob = knob }
+    function control:Set(value) drxSetToggle(control, value, true) end
+    DRXQNHUI.flags[control.Flag] = control
+    drxSetToggle(control, control.Value, false)
+    drxListen(track.MouseButton1Click, function() control:Set(not control.Value) end)
+    drxListen(track.MouseEnter, function() if not control.Value then drxAnimate(track, { BackgroundColor3 = drxTheme.inputHover }, 0.15) end end)
+    drxListen(track.MouseLeave, function() if not control.Value then drxAnimate(track, { BackgroundColor3 = drxTheme.section }, 0.15) end end)
+    return control
+end
+
+function drxSetSlider(control, value, fireCallback)
+    local low, high = control.Range[1], control.Range[2]
+    value = math.clamp(tonumber(value) or low, low, high)
+    local step = math.max(tonumber(control.Increment) or 1, 0.000001)
+    value = math.clamp(low + math.floor((value - low) / step + 0.5) * step, low, high)
+    control.Value = value
+    control.valueLabel.Text = tostring(value) .. tostring(control.Suffix or "")
+    control.visualFraction = high == low and 0 or (value - low) / (high - low)
+    control.fill.Size = UDim2.new(control.visualFraction, 0, 1, 0)
+    if control.thumb then control.thumb.Position = UDim2.new(control.visualFraction, 0, 0.5, 0) end
+    drxTrackValue(control.Flag, value)
+    if fireCallback and type(control.Callback) == "function" then pcall(control.Callback, value) end
+end
+
+function drxCreateSlider(tab, settings)
+    local item = drxAddControl(tab, settings.Name, 64)
+    drxText(item, settings.Name, 15, UDim2.fromOffset(12, 2), UDim2.new(1, -115, 0, 27))
+    local valueLabel = drxText(item, "", 14, UDim2.new(1, -105, 0, 2), UDim2.fromOffset(92, 27), Enum.TextXAlignment.Right)
+    local track = drxMake("TextButton", {
+        Size = UDim2.new(1, -24, 0, 12), Position = UDim2.fromOffset(12, 41),
+        BackgroundColor3 = drxTheme.section, BorderSizePixel = 0,
+        Text = "", AutoButtonColor = false
+    }, item)
+    drxRound(track, UDim.new(1, 0))
+    local fill = drxMake("Frame", { Size = UDim2.new(0, 0, 1, 0), BackgroundColor3 = drxTheme.purple, BorderSizePixel = 0 }, track)
+    drxRound(fill, UDim.new(1, 0))
+    local thumb = drxMake("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0, 0, 0.5, 0), Size = UDim2.fromOffset(16, 16), BackgroundColor3 = drxTheme.text, BorderSizePixel = 0, ZIndex = 3 }, track)
+    drxRound(thumb, UDim.new(1, 0))
+    local control = { Range = settings.Range or { 0, 100 }, Increment = settings.Increment or 1, Suffix = settings.Suffix, Flag = settings.Flag or settings.Name, Callback = settings.Callback, valueLabel = valueLabel, fill = fill, thumb = thumb }
+    function control:Set(value) drxSetSlider(control, value, true) end
+    DRXQNHUI.flags[control.Flag] = control
+    drxSetSlider(control, settings.CurrentValue, false)
+    local function updateAt(input)
+        local width = math.max(track.AbsoluteSize.X, 1)
+        local fraction = math.clamp((input.Position.X - track.AbsolutePosition.X) / width, 0, 1)
+        local rawValue = control.Range[1] + fraction * (control.Range[2] - control.Range[1])
+        control:Set(rawValue)
+        -- Keep the thumb and fill under the pointer; only the saved value and
+        -- callback use the nearest configured step.
+        control.fill.Size = UDim2.new(fraction, 0, 1, 0)
+        control.thumb.Position = UDim2.new(fraction, 0, 0.5, 0)
+    end
+    local dragging = false
+    drxListen(track.InputBegan, function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            dragging = true
+            drxAnimate(thumb, { Size = UDim2.fromOffset(20, 20) }, 0.12)
+            updateAt(input)
+        end
+    end)
+    drxListen(UserInputService.InputChanged, function(input)
+        if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then updateAt(input) end
+    end)
+    drxListen(UserInputService.InputEnded, function(input)
+        if dragging and (input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch) then
+            dragging = false
+            drxAnimate(thumb, { Size = UDim2.fromOffset(16, 16) }, 0.18)
+            control.fill.Size = UDim2.new(control.visualFraction, 0, 1, 0)
+            control.thumb.Position = UDim2.new(control.visualFraction, 0, 0.5, 0)
+        end
+    end)
+    return control
+end
+
+function drxSetDropdown(control, selection, fireCallback)
+    local choices = drxNormalizeChoice(selection)
+    local valid = {}
+    for _, option in ipairs(control.Options) do
+        for _, picked in ipairs(choices) do
+            if picked == option then table.insert(valid, option); break end
+        end
+    end
+    if not control.MultipleOptions and #valid > 1 then valid = { valid[1] } end
+    control.Selection = valid
+    control.valueLabel.Text = #valid > 0 and table.concat(valid, ", ") or "Select..."
+    drxTrackValue(control.Flag, valid)
+    if fireCallback and type(control.Callback) == "function" then pcall(control.Callback, valid) end
+    if control.renderOptions then control:renderOptions() end
+end
+
+function drxCreateDropdown(tab, settings)
+    local item = drxAddControl(tab, settings.Name, 42)
+    local control = { Options = settings.Options or {}, MultipleOptions = settings.MultipleOptions == true, Flag = settings.Flag or settings.Name, Callback = settings.Callback, Selection = {} }
+    local head = drxMake("TextButton", {
+        Size = UDim2.new(1, -8, 0, 38), Position = UDim2.fromOffset(4, 2),
+        BackgroundColor3 = drxTheme.section, BorderSizePixel = 0,
+        Text = "", AutoButtonColor = false
+    }, item)
+    drxRound(head)
+    drxText(head, settings.Name, 15, UDim2.fromOffset(10, 0), UDim2.new(0.42, -10, 1, 0))
+    local valueLabel = drxText(head, "Select...", 14, UDim2.new(0.42, 0, 0, 0), UDim2.new(0.58, -26, 1, 0), Enum.TextXAlignment.Right)
+    local arrow = drxText(head, "⌄", 16, UDim2.new(1, -26, 0, 0), UDim2.fromOffset(20, 38), Enum.TextXAlignment.Center)
+    local optionsFrame = drxMake("ScrollingFrame", { Position = UDim2.fromOffset(4, 42), Size = UDim2.new(1, -8, 0, 0), BackgroundTransparency = 1, Visible = false, ClipsDescendants = true, BorderSizePixel = 0, ScrollBarThickness = 4, ScrollBarImageColor3 = drxTheme.purple, ScrollingDirection = Enum.ScrollingDirection.Y, CanvasSize = UDim2.fromOffset(0, 0) }, item)
+    local optionsLayout = drxMake("UIListLayout", { Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder }, optionsFrame)
+    control.valueLabel = valueLabel
+    control.renderedOptions = {}
+    control.optionButtons = {}
+    control.renderOptions = function(self)
+        local rebuild = #self.Options ~= #self.renderedOptions
+        if not rebuild then
+            for index, option in ipairs(self.Options) do
+                if option ~= self.renderedOptions[index] then rebuild = true; break end
+            end
+        end
+        if rebuild then
+            for _, child in ipairs(optionsFrame:GetChildren()) do if child:IsA("TextButton") then child:Destroy() end end
+            self.optionButtons = {}
+            for index, option in ipairs(self.Options) do
+                local button = drxMake("TextButton", {
+                    Name = "Option", LayoutOrder = index, Size = UDim2.new(1, 0, 0, 30),
+                    BackgroundColor3 = drxTheme.input, BorderSizePixel = 0, Text = tostring(option),
+                    FontFace = drxTheme.font, TextSize = 14, TextColor3 = drxTheme.text,
+                    TextXAlignment = Enum.TextXAlignment.Left, AutoButtonColor = false
+                }, optionsFrame)
+                drxRound(button)
+                drxMake("UIPadding", { PaddingLeft = UDim.new(0, 10) }, button)
+                self.optionButtons[index] = button
+                drxListen(button.MouseEnter, function() drxAnimate(button, { BackgroundColor3 = drxTheme.purpleHover }, 0.14) end)
+                drxListen(button.MouseLeave, function()
+                    drxAnimate(button, { BackgroundColor3 = table.find(self.Selection, option) and drxTheme.purple or drxTheme.input }, 0.14)
+                end)
+                drxListen(button.MouseButton1Click, function()
+                    local nextSelection = table.clone(self.Selection)
+                    local found = table.find(nextSelection, option)
+                    if found then table.remove(nextSelection, found)
+                    elseif self.MultipleOptions then table.insert(nextSelection, option)
+                    else nextSelection = { option } end
+                    drxSetDropdown(self, nextSelection, true)
+                end)
+            end
+            self.renderedOptions = table.clone(self.Options)
+        end
+        for index, button in ipairs(self.optionButtons) do
+            local color = table.find(self.Selection, self.Options[index]) and drxTheme.purple or drxTheme.input
+            if DRXQNHUI.loaded and button.BackgroundColor3 ~= color then
+                drxAnimate(button, { BackgroundColor3 = color }, 0.16)
+            else
+                button.BackgroundColor3 = color
+            end
+        end
+        local expanded = optionsFrame.Visible
+        local fullHeight = optionsLayout.AbsoluteContentSize.Y + 4
+        local height = expanded and math.min(180, fullHeight) or 0
+        item.Size = UDim2.new(1, -12, 0, 42 + height)
+        optionsFrame.Size = UDim2.new(1, 0, 0, height)
+        optionsFrame.CanvasSize = UDim2.fromOffset(0, fullHeight)
+    end
+    drxListen(optionsLayout:GetPropertyChangedSignal("AbsoluteContentSize"), function() control:renderOptions() end)
+    function control:Set(value) drxSetDropdown(control, value, true) end
+    function control:Refresh(options)
+        self.Options = options or {}
+        local retained = {}
+        for _, picked in ipairs(self.Selection) do if table.find(self.Options, picked) then table.insert(retained, picked) end end
+        drxSetDropdown(self, retained, false)
+    end
+    DRXQNHUI.flags[control.Flag] = control
+    drxListen(head.MouseButton1Click, function()
+        optionsFrame.Visible = not optionsFrame.Visible
+        drxAnimate(arrow, { Rotation = optionsFrame.Visible and 180 or 0 }, 0.2)
+        drxAnimate(head, { BackgroundColor3 = optionsFrame.Visible and drxTheme.inputHover or drxTheme.section }, 0.2)
+        control:renderOptions()
+    end)
+    drxSetDropdown(control, settings.CurrentOption, false)
+    return control
+end
+
+function drxCreateInput(tab, settings)
+    local item = drxAddControl(tab, settings.Name, 74)
+    drxText(item, settings.Name, 15, UDim2.fromOffset(12, 1), UDim2.new(1, -24, 0, 26))
+    local box = drxMake("TextBox", {
+        Size = UDim2.new(1, -20, 0, 36), Position = UDim2.fromOffset(10, 32),
+        BackgroundColor3 = drxTheme.section, BorderSizePixel = 0,
+        Text = tostring(settings.CurrentValue or ""), PlaceholderText = settings.PlaceholderText or "",
+        ClearTextOnFocus = false, FontFace = drxTheme.font, TextSize = 14,
+        TextColor3 = drxTheme.text, PlaceholderColor3 = Color3.fromRGB(175, 175, 175),
+        TextXAlignment = Enum.TextXAlignment.Left
+    }, item)
+    drxRound(box)
+    drxListen(box.Focused, function() drxAnimate(box, { BackgroundColor3 = drxTheme.inputHover }, 0.18) end)
+    drxListen(box.FocusLost, function() drxAnimate(box, { BackgroundColor3 = drxTheme.section }, 0.18) end)
+    local control = { Value = box.Text, Flag = settings.Flag or settings.Name, Callback = settings.Callback, box = box }
+    function control:Set(value)
+        self.Value = tostring(value or "")
+        box.Text = self.Value
+        drxTrackValue(self.Flag, self.Value)
+        if type(self.Callback) == "function" then pcall(self.Callback, self.Value) end
+    end
+    DRXQNHUI.flags[control.Flag] = control
+    drxListen(box.FocusLost, function(enterPressed)
+        control.Value = box.Text
+        drxTrackValue(control.Flag, control.Value)
+        if type(control.Callback) == "function" then pcall(control.Callback, control.Value) end
+    end)
+    return control
+end
+
+function drxCreateButton(tab, settings)
+    local item = drxAddControl(tab, settings.Name, 42)
+    local button = drxMake("TextButton", {
+        Size = UDim2.new(1, -8, 0, 36), Position = UDim2.fromOffset(4, 3),
+        BackgroundColor3 = drxTheme.purple, BorderSizePixel = 0,
+        Text = settings.Name or "Button", FontFace = drxTheme.font,
+        TextSize = 15, TextColor3 = drxTheme.text, AutoButtonColor = false
+    }, item)
+    drxRound(button)
+    drxListen(button.MouseEnter, function() drxAnimate(button, { BackgroundColor3 = drxTheme.purpleHover }, 0.16) end)
+    drxListen(button.MouseLeave, function() drxAnimate(button, { BackgroundColor3 = drxTheme.purple }, 0.16) end)
+    drxListen(button.MouseButton1Down, function() drxAnimate(button, { BackgroundColor3 = drxTheme.section }, 0.1) end)
+    drxListen(button.MouseButton1Up, function() drxAnimate(button, { BackgroundColor3 = drxTheme.purpleHover }, 0.16) end)
+    drxListen(button.MouseButton1Click, function() if type(settings.Callback) == "function" then pcall(settings.Callback) end end)
+    return { Button = button }
+end
+
+function drxCreateParagraph(tab, settings)
+    local item = drxAddControl(tab, settings.Title or "", 54)
+    item.AutomaticSize = Enum.AutomaticSize.Y
+    item.Size = UDim2.new(1, -12, 0, 54)
+    local layout = drxMake("UIListLayout", { Padding = UDim.new(0, 3), SortOrder = Enum.SortOrder.LayoutOrder }, item)
+    drxMake("UIPadding", { PaddingLeft = UDim.new(0, 10), PaddingRight = UDim.new(0, 10), PaddingTop = UDim.new(0, 7), PaddingBottom = UDim.new(0, 7) }, item)
+    local sectionTitle = tab.currentSection and tab.currentSection.holder.Name or nil
+    local repeatedTitle = settings.Title == sectionTitle
+    local titleLabel = drxMake("TextLabel", {
+        LayoutOrder = 1, Size = UDim2.new(1, 0, 0, settings.Title and not repeatedTitle and 20 or 0),
+        AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1,
+        Text = repeatedTitle and "" or (settings.Title or ""), Visible = not repeatedTitle, FontFace = drxTheme.font, TextSize = 15,
+        TextColor3 = drxTheme.text, TextXAlignment = Enum.TextXAlignment.Left,
+        TextYAlignment = Enum.TextYAlignment.Top, TextWrapped = true
+    }, item)
+    local contentLabel = drxMake("TextLabel", {
+        LayoutOrder = 2, Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y,
+        BackgroundTransparency = 1, Text = settings.Content or "",
+        FontFace = drxTheme.bodyFont, TextSize = 15, TextColor3 = drxTheme.muted,
+        TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Top,
+        TextWrapped = true
+    }, item)
+    local control = { Title = titleLabel, Content = contentLabel, Holder = item, SectionTitle = sectionTitle }
+    function control:Set(value)
+        if type(value) == "table" then
+            if value.Title ~= nil then
+                titleLabel.Visible = value.Title ~= "" and value.Title ~= sectionTitle
+                titleLabel.Text = titleLabel.Visible and tostring(value.Title) or ""
+            end
+            if value.Content ~= nil then contentLabel.Text = tostring(value.Content) end
+        else contentLabel.Text = tostring(value or "") end
+    end
+    table.insert(DRXQNHUI.widgets, control)
+    return control
+end
+
+function drxCreateSection(tab, name)
+    local holder = drxMake("Frame", { Name = tostring(name), Size = UDim2.new(1, -8, 0, drxTheme.headerHeight + 4), BackgroundTransparency = 1, BorderSizePixel = 0 }, tab.scroll)
+    holder.LayoutOrder = #tab.scroll:GetChildren()
+    local header = drxMake("TextButton", {
+        Name = "Header", Size = UDim2.new(1, 0, 0, drxTheme.headerHeight),
+        BackgroundColor3 = drxTheme.purple, BorderSizePixel = 0,
+        Text = "  " .. tostring(name), FontFace = drxTheme.font,
+        TextSize = 15, TextColor3 = drxTheme.text,
+        TextXAlignment = Enum.TextXAlignment.Left, AutoButtonColor = false
+    }, holder)
+    drxRound(header)
+    local keepOpen = tab.name == "Home" or tab.name == "Stats" or tab.name == "Debug" or tab.name == "Webhook"
+        or (tab.name == "Farming" and name == "Autofarm")
+    local arrow = drxMake("Frame", { Name = "Arrow", Size = UDim2.fromOffset(18, 18), Position = UDim2.new(1, -28, 0.5, -9), BackgroundTransparency = 1, Rotation = keepOpen and 0 or -90 }, header)
+    for _, segment in ipairs({ {6, 9, 45}, {12, 9, -45} }) do
+        local line = drxMake("Frame", { Size = UDim2.fromOffset(10, 2), Position = UDim2.fromOffset(segment[1], segment[2]), AnchorPoint = Vector2.new(0.5, 0.5), Rotation = segment[3], BackgroundColor3 = drxTheme.text, BorderSizePixel = 0 }, arrow)
+        drxRound(line, UDim.new(1, 0))
+    end
+    local content = drxMake("Frame", { Name = "Content", Position = UDim2.fromOffset(0, drxTheme.headerHeight + 4), Size = UDim2.new(1, 0, 0, 0), BackgroundColor3 = drxTheme.section, BorderSizePixel = 0, ClipsDescendants = true, Visible = keepOpen }, holder)
+    drxRound(content)
+    local layout = drxMake("UIListLayout", { Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder }, content)
+    drxMake("UIPadding", { PaddingLeft = UDim.new(0, 6), PaddingRight = UDim.new(0, 6), PaddingTop = UDim.new(0, 6), PaddingBottom = UDim.new(0, 6) }, content)
+    local section = { holder = holder, content = content, contentLayout = layout, expanded = keepOpen, contentHeight = 10 }
+    tab.currentSection = section
+    drxListen(layout:GetPropertyChangedSignal("AbsoluteContentSize"), function() drxRelayoutSection(section); drxRefreshTabCanvas(tab) end)
+    drxListen(header.MouseButton1Click, function()
+        section.expanded = not section.expanded
+        content.Visible = true
+        TweenService:Create(arrow, drxTheme.tween, { Rotation = section.expanded and 0 or -90 }):Play()
+        drxRelayoutSection(section, true)
+        task.delay(drxTheme.tween.Time, function() if not section.expanded and content.Parent then content.Visible = false end end)
+    end)
+    drxListen(header.MouseEnter, function() drxAnimate(header, { BackgroundColor3 = drxTheme.purpleHover }, 0.16) end)
+    drxListen(header.MouseLeave, function() drxAnimate(header, { BackgroundColor3 = drxTheme.purple }, 0.16) end)
+    drxRefreshTabCanvas(tab)
+    return section
+end
+
+function DRXQNHUI:CreateWindow(settings)
+    self.folder = (settings.ConfigurationSaving and settings.ConfigurationSaving.FolderName) or "TokenHub"
+    self.path = self.folder .. "/" .. ((settings.ConfigurationSaving and settings.ConfigurationSaving.FileName) or "Settings") .. ".json"
+    for _, parent in ipairs({ player:FindFirstChild("PlayerGui"), game:GetService("CoreGui") }) do
+        if parent then pcall(function() local old = parent:FindFirstChild("DRXQNHUI"); if old then old:Destroy() end end) end
+    end
+    self.gui = drxMake("ScreenGui", { Name = "DRXQNHUI", ResetOnSpawn = false, IgnoreGuiInset = true, DisplayOrder = 300, ZIndexBehavior = Enum.ZIndexBehavior.Sibling }, nil)
+    local guiParent
+    if typeof(gethui) == "function" then pcall(function() guiParent = gethui() end) end
+    guiParent = guiParent or game:GetService("CoreGui")
+    local parented = pcall(function() self.gui.Parent = guiParent end)
+    if not parented then self.gui.Parent = player:WaitForChild("PlayerGui") end
+    self.panel = drxMake("Frame", { Name = "Panel", AnchorPoint = Vector2.new(0.5, 0.5), Size = UDim2.fromOffset(700, 510), Position = UDim2.fromScale(0.5, 0.5), BackgroundColor3 = drxTheme.window, BorderSizePixel = 0 }, self.gui)
+    drxRound(self.panel, drxTheme.panelRadius)
+    self.scale = drxMake("UIScale", { Scale = 0.985 }, self.panel)
+    TweenService:Create(self.scale, drxTheme.tween, { Scale = 1 }):Play()
+    self.titleBar = drxMake("Frame", { Size = UDim2.new(1, 0, 0, 50), BackgroundColor3 = drxTheme.purple, BorderSizePixel = 0 }, self.panel)
+    self.titleBar.Active = true
+    drxRound(self.titleBar)
+    drxText(self.titleBar, "DRXQNH", 20, UDim2.fromOffset(14, 0), UDim2.new(1, -28, 1, 0))
+    self.tabHighlightHost = drxMake("Frame", { Name = "TabHighlightHost", Size = UDim2.new(1, -16, 0, 34), Position = UDim2.fromOffset(8, 54), BackgroundTransparency = 1, BorderSizePixel = 0, ClipsDescendants = true, ZIndex = 1 }, self.panel)
+    self.tabSelection = drxMake("Frame", { Name = "SelectedTab", Size = UDim2.fromOffset(0, 30), BackgroundColor3 = drxTheme.purple, BorderSizePixel = 0, Visible = false, ZIndex = 2 }, self.tabHighlightHost)
+    drxRound(self.tabSelection)
+    self.tabStrip = drxMake("ScrollingFrame", { Name = "Tabs", Size = UDim2.new(1, -16, 0, 34), Position = UDim2.fromOffset(8, 54), BackgroundTransparency = 1, BorderSizePixel = 0, ScrollBarThickness = 0, ScrollingDirection = Enum.ScrollingDirection.X, CanvasSize = UDim2.fromOffset(0, 0), ZIndex = 2 }, self.panel)
+    self.tabButtons = drxMake("UIListLayout", { FillDirection = Enum.FillDirection.Horizontal, Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder }, self.tabStrip)
+    drxListen(self.tabButtons:GetPropertyChangedSignal("AbsoluteContentSize"), function() self.tabStrip.CanvasSize = UDim2.fromOffset(self.tabButtons.AbsoluteContentSize.X + 8, 0) end)
+    self.body = drxMake("Frame", { Name = "Body", Size = UDim2.new(1, -16, 1, -98), Position = UDim2.fromOffset(8, 92), BackgroundTransparency = 1, BorderSizePixel = 0, ClipsDescendants = true }, self.panel)
+    self.bodyLayout = nil
+    self.updateTabSelection = function(animate)
+        local active = self.activeTab
+        if not active or not active.button or not active.button.Parent then return end
+        local x = active.button.AbsolutePosition.X - self.tabStrip.AbsolutePosition.X
+        local pos = UDim2.fromOffset(x, 0)
+        local size = UDim2.fromOffset(active.button.AbsoluteSize.X, active.button.AbsoluteSize.Y)
+        if animate and self.tabSelection.Visible then
+            if self.tabSelectionTween then self.tabSelectionTween:Cancel() end
+            self.tabSelectionTween = drxAnimate(self.tabSelection, { Position = pos, Size = size }, 0.25)
+        else
+            if self.tabSelectionTween then self.tabSelectionTween:Cancel(); self.tabSelectionTween = nil end
+            self.tabSelection.Position = pos
+            self.tabSelection.Size = size
+        end
+        self.tabSelection.Visible = true
+    end
+    self.setActive = function(activeTab)
+        for _, tab in ipairs(self.tabs) do
+            tab.scroll.Visible = tab == activeTab
+            local selected = tab == activeTab
+            local color = selected and drxTheme.purple or drxTheme.section
+            if self.loaded then
+                drxAnimate(tab.button, { BackgroundColor3 = color, BackgroundTransparency = selected and 1 or 0 }, 0.18)
+            else
+                tab.button.BackgroundColor3 = color
+                tab.button.BackgroundTransparency = selected and 1 or 0
+            end
+        end
+        self.activeTab = activeTab
+        self.updateTabSelection(self.loaded)
+    end
+    drxListen(self.tabStrip:GetPropertyChangedSignal("CanvasPosition"), function() self.updateTabSelection(false) end)
+    local dragInput, dragStart, panelStart
+    drxListen(self.titleBar.InputBegan, function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            dragInput, dragStart, panelStart = input, input.Position, self.panel.Position
+        end
+    end)
+    drxListen(UserInputService.InputChanged, function(input)
+        if dragInput and (input == dragInput or input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+            local delta = input.Position - dragStart
+            self.panel.Position = UDim2.new(panelStart.X.Scale, panelStart.X.Offset + delta.X, panelStart.Y.Scale, panelStart.Y.Offset + delta.Y)
+        end
+    end)
+    drxListen(UserInputService.InputEnded, function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then dragInput = nil end
+    end)
+    drxListen(UserInputService.InputBegan, function(input, processed)
+        if not processed and input.KeyCode == Enum.KeyCode.K then
+            self.gui.Enabled = not self.gui.Enabled
+            if self.gui.Enabled then self.scale.Scale = 0.985; TweenService:Create(self.scale, drxTheme.tween, { Scale = 1 }):Play() end
+        end
+    end)
+    self.resize = function()
+        local camera = workspace.CurrentCamera
+        if not camera or not self.panel.Parent then return end
+        local view = camera.ViewportSize
+        self.panel.Size = UDim2.fromOffset(math.min(700, math.max(280, view.X - 20)), math.min(510, math.max(300, view.Y - 20)))
+    end
+    self.bindCamera = function()
+        if self.cameraViewportConnection then
+            self.cameraViewportConnection:Disconnect()
+            self.cameraViewportConnection = nil
+        end
+        local camera = workspace.CurrentCamera
+        if camera then
+            self.cameraViewportConnection = drxListen(camera:GetPropertyChangedSignal("ViewportSize"), self.resize)
+            self.resize()
+        end
+    end
+    drxListen(workspace:GetPropertyChangedSignal("CurrentCamera"), function() self.bindCamera() end)
+    self.bindCamera()
+    return self
+end
+
+function DRXQNHUI:CreateTab(name)
+    local tab = { name = name, window = self }
+    table.insert(self.tabs, tab)
+    tab.button = drxMake("TextButton", { Name = "Tab_" .. name, LayoutOrder = #self.tabs, Size = UDim2.fromOffset(math.max(44, #name * 8 + 22), 30), BackgroundColor3 = drxTheme.section, BorderSizePixel = 0, Text = name, FontFace = drxTheme.font, TextSize = 13, TextColor3 = drxTheme.text, AutoButtonColor = false, ZIndex = 3 }, self.tabStrip)
+    drxRound(tab.button)
+    drxListen(tab.button:GetPropertyChangedSignal("TextBounds"), function()
+        local width = math.max(44, math.ceil(tab.button.TextBounds.X) + 24)
+        if tab.button.Size.X.Offset ~= width then tab.button.Size = UDim2.fromOffset(width, 30) end
+        if self.activeTab == tab then self.updateTabSelection(false) end
+    end)
+    tab.scroll = drxMake("ScrollingFrame", { Name = "Page_" .. name, Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, BorderSizePixel = 0, ScrollBarThickness = drxTheme.scrollThickness, ScrollBarImageColor3 = drxTheme.purple, CanvasSize = UDim2.fromOffset(0, 0), Visible = false }, self.body)
+    tab.layout = drxMake("UIListLayout", { Padding = UDim.new(0, drxTheme.gap), SortOrder = Enum.SortOrder.LayoutOrder }, tab.scroll)
+    drxMake("UIPadding", { PaddingTop = UDim.new(0, 2), PaddingRight = UDim.new(0, 5), PaddingBottom = UDim.new(0, 8) }, tab.scroll)
+    drxListen(tab.layout:GetPropertyChangedSignal("AbsoluteContentSize"), function() drxRefreshTabCanvas(tab) end)
+    function tab:CreateSection(sectionName) return drxCreateSection(self, sectionName) end
+    function tab:CreateToggle(options) return drxCreateToggle(self, options) end
+    function tab:CreateSlider(options) return drxCreateSlider(self, options) end
+    function tab:CreateDropdown(options) return drxCreateDropdown(self, options) end
+    function tab:CreateInput(options) return drxCreateInput(self, options) end
+    function tab:CreateButton(options) return drxCreateButton(self, options) end
+    function tab:CreateParagraph(options) return drxCreateParagraph(self, options) end
+    drxListen(tab.button.MouseButton1Click, function() self.setActive(tab) end)
+    drxListen(tab.button.MouseEnter, function() if self.activeTab ~= tab then drxAnimate(tab.button, { BackgroundColor3 = drxTheme.inputHover }, 0.15) end end)
+    drxListen(tab.button.MouseLeave, function() if self.activeTab ~= tab then drxAnimate(tab.button, { BackgroundColor3 = drxTheme.section }, 0.15) end end)
+    drxListen(tab.button:GetPropertyChangedSignal("AbsolutePosition"), function() if self.activeTab == tab then self.updateTabSelection(false) end end)
+    if #self.tabs == 1 then self.setActive(tab) end
+    task.defer(function() if self.activeTab == tab then self.updateTabSelection(false) end end)
+    return tab
+end
+
+function DRXQNHUI:LoadConfiguration()
+    self.flagValues = {}
+    pcall(function()
+        if type(readfile) == "function" and (type(isfile) ~= "function" or isfile(self.path)) then
+            self.flagValues = HttpService:JSONDecode(readfile(self.path))
+        end
+    end)
+    if type(self.flagValues) ~= "table" then self.flagValues = {} end
+    for flag, value in pairs(self.flagValues or {}) do
+        local control = self.flags[flag]
+        if control then pcall(function() control:Set(value) end) end
+    end
+    self.loaded = true
+end
+
+Window = DRXQNHUI:CreateWindow({
     Name = "Token Hub",
     LoadingTitle = "Token Hub",
     LoadingSubtitle = "by you",
@@ -5394,13 +6004,29 @@ function consoleLog(text)
 end
 
 function consoleBody()
-    local lines = { "Decision: " .. (decisionLast ~= "" and decisionLast or "no decision yet") }
-    for index = #decisionTrace, math.max(1, #decisionTrace - 7), -1 do
-        table.insert(lines, decisionTrace[index])
-    end
-    table.insert(lines, "Now: " .. (consoleLast ~= "" and consoleLast or "nothing yet"))
+    local current = decisionLast ~= "" and string.match(decisionLast, "^([^|]+)") or "Waiting for an action"
+    current = string.gsub(current, "%s+$", "")
+    local lines = { "CURRENT", current, "", "RECENT" }
+    local seen = {}
+    local added = 0
     for index = #consoleLines, 1, -1 do
-        table.insert(lines, consoleLines[index])
+        if added >= 5 then break end
+        local at, message = string.match(consoleLines[index], "^(%d%d:%d%d:%d%d)%s+(.+)$")
+        if message and not string.match(message, "^Decision:") then
+            -- Keep the event name and drop the long explanation after the divider.
+            message = string.match(message, "^([^|]+)") or message
+            message = string.gsub(message, "%s+$", "")
+            if #message > 62 then message = string.sub(message, 1, 59) .. "..." end
+            local key = string.lower(message)
+            if not seen[key] then
+                seen[key] = true
+                table.insert(lines, (at or "") .. "  " .. message)
+                added += 1
+            end
+        end
+    end
+    if added == 0 then
+        table.insert(lines, "No recent events")
     end
     return table.concat(lines, "\n")
 end
@@ -6259,6 +6885,31 @@ FarmTab:CreateSlider({
     end
 })
 
+centerXflame = true
+centerXflameAt = 23
+
+FarmTab:CreateToggle({
+    Name = "Center For X-Flame",
+    CurrentValue = true,
+    Flag = "CenterForXflame",
+    Callback = function(Value)
+        centerXflame = Value
+        if not Value then drawFieldCenter(false) end
+    end
+})
+
+FarmTab:CreateSlider({
+    Name = "Center At X-Flame Tokens",
+    Range = { 1, 24 },
+    Increment = 1,
+    Suffix = " / 25",
+    CurrentValue = 23,
+    Flag = "CenterXflameAt",
+    Callback = function(Value)
+        centerXflameAt = Value
+    end
+})
+
 xflameCampTime = 5
 campXflame = true
 
@@ -6373,6 +7024,7 @@ convertNextAt = 0
 convertingHome = false
 convertMaking = false
 convertHoldUntil = nil
+convertRemoteAt = nil
 convertWait = 10
 convertFullSince = nil
 
@@ -6542,6 +7194,7 @@ honeyBreakdownReadout = SessionTab:CreateParagraph({
     Title = "Honey Breakdown",
     Content = "Waiting for honey and pollen grants"
 })
+honeyBreakdownReadout.Content.RichText = true
 
 SessionTab:CreateSection("Full Bag")
 
@@ -6549,77 +7202,6 @@ bagWasteReadout = SessionTab:CreateParagraph({
     Title = "Full Bag Waste",
     Content = "Waiting for a full bag"
 })
-
-experiment = {
-    on = false,
-    minutes = 3,
-    index = 1,
-    startHoney = nil,
-    startClock = nil,
-    results = {},
-    presets = {
-    { name = "Mixed, wait 15", farmPetals = false, faceFires = true, farmPrecise = true, preciseGoal = "Mixed", precisePriority = "Before flames", convertWait = 15 },
-    { name = "Precise marks only", farmPetals = false, faceFires = true, farmPrecise = true, preciseGoal = "Precise mark", precisePriority = "Before flames", convertWait = 15 },
-    { name = "All three crosshairs", farmPetals = false, faceFires = true, farmPrecise = true, preciseGoal = "All three", precisePriority = "Before flames", convertWait = 15 },
-    { name = "Flames off", farmPetals = false, faceFires = false, farmPrecise = true, preciseGoal = "Mixed", precisePriority = "Before flames", convertWait = 15 },
-    { name = "Tokens before precise", farmPetals = false, faceFires = true, farmPrecise = true, preciseGoal = "Mixed", precisePriority = "After tokens", convertWait = 15 },
-    { name = "Convert after 5 sec", farmPetals = false, faceFires = true, farmPrecise = true, preciseGoal = "Mixed", precisePriority = "Before flames", convertWait = 5 },
-    { name = "Convert after 30 sec", farmPetals = false, faceFires = true, farmPrecise = true, preciseGoal = "Mixed", precisePriority = "Before flames", convertWait = 30 },
-    { name = "Petals on", farmPetals = true, faceFires = true, farmPrecise = true, preciseGoal = "Mixed", precisePriority = "Before flames", convertWait = 15 }
-    }
-}
-
-function applyExperimentPreset(preset)
-    farmPetals = preset.farmPetals
-    faceFires = preset.faceFires
-    farmPrecise = preset.farmPrecise
-    preciseGoal = preset.preciseGoal
-    precisePriority = preset.precisePriority
-    convertWait = preset.convertWait
-    resetPrecise()
-    pcall(function() ui.petals:Set(preset.farmPetals) end)
-    pcall(function() ui.face:Set(preset.faceFires) end)
-    pcall(function() ui.precise:Set(preset.farmPrecise) end)
-    pcall(function() ui.goal:Set({ preset.preciseGoal }) end)
-    pcall(function() ui.priority:Set({ preset.precisePriority }) end)
-    pcall(function() ui.convertWait:Set(preset.convertWait) end)
-end
-
-function bestExperimentResult()
-    local best = nil
-    for _, result in ipairs(experiment.results) do
-        if not best or result.honeyPerHour > best.honeyPerHour then
-            best = result
-        end
-    end
-    return best
-end
-
-function experimentStatusText()
-    local lines = {}
-    if experiment.on then
-        local preset = experiment.presets[experiment.index]
-        local left = 0
-        if experiment.startClock then
-            left = math.max(0, experiment.minutes * 60 - (os.clock() - experiment.startClock))
-        end
-        table.insert(lines, string.format("Testing %d/%d: %s", experiment.index, #experiment.presets, preset and preset.name or ""))
-        table.insert(lines, "Time left: " .. formatDuration(left))
-    else
-        table.insert(lines, "Experiment off")
-    end
-    local best = bestExperimentResult()
-    if best then
-        table.insert(lines, "Best: " .. best.name .. " at " .. formatAbbrev(best.honeyPerHour) .. "/hr")
-    end
-    for _, result in ipairs(experiment.results) do
-        table.insert(lines, result.name .. ": " .. formatAbbrev(result.honeyPerHour) .. "/hr")
-    end
-    if #lines == 0 then
-        return "Turn on Auto Experiment to compare settings."
-    end
-    return table.concat(lines, "\n")
-end
 
 VisualsTab:CreateSection("Tokens")
 
@@ -7070,7 +7652,7 @@ end
 
 function xflameCenterLocked()
     local count = xflameCount()
-    return count ~= nil and count >= 23 and count < 25
+    return centerXflame and count ~= nil and count >= (centerXflameAt or 23) and count < 25
 end
 
 function noteXflameSpawn(root)
@@ -7129,11 +7711,11 @@ function holdFieldCenter(humanoid, root)
     end
     if not inFieldCenter(root.Position) then
         steadyMove(humanoid, root, Vector3.new(center.X, root.Position.Y, center.Z), true)
-        explainDecision("X-Flame center", "23/25, moving into the field center")
+        explainDecision("X-Flame center", tostring(xflameCount()) .. "/25, moving into the field center")
         return true
     end
     humanoid:MoveTo(Vector3.new(root.Position.X, root.Position.Y, root.Position.Z))
-    explainDecision("X-Flame center", "23/25, holding the field center")
+    explainDecision("X-Flame center", tostring(xflameCount()) .. "/25, holding the field center")
     return true
 end
 
@@ -7182,7 +7764,7 @@ function updateScorchAndXflame(humanoid, root)
         return false
     end
     if not xcount or xcount < 25 then
-        if not xcount or xcount < 23 then
+        if not xcount or xcount < (centerXflameAt or 23) then
             xflameCampUntil = 0
         end
         xflameCamp = false
@@ -7345,44 +7927,6 @@ BuffTab:CreateSection("Live Buffs")
 buffReadout = BuffTab:CreateParagraph({
     Title = "Buff Monitor",
     Content = "Waiting for the buff bar"
-})
-
-SessionTab:CreateSection("Honey Experiment")
-
-SessionTab:CreateToggle({
-    Name = "Auto Experiment",
-    CurrentValue = false,
-    Flag = "AutoExperiment",
-    Callback = function(Value)
-        experiment.on = Value
-        experiment.results = {}
-        experiment.index = 1
-        experiment.startHoney = nil
-        experiment.startClock = nil
-        if Value then
-            autoFarm = true
-            autoDig = true
-            autoConvert = true
-            applyExperimentPreset(experiment.presets[1])
-        end
-    end
-})
-
-SessionTab:CreateSlider({
-    Name = "Minutes Per Test",
-    Range = { 1, 10 },
-    Increment = 1,
-    Suffix = " min",
-    CurrentValue = 3,
-    Flag = "ExperimentMinutes",
-    Callback = function(Value)
-        experiment.minutes = Value
-    end
-})
-
-experiment.readout = SessionTab:CreateParagraph({
-    Title = "Experiment",
-    Content = "Turn on Auto Experiment to compare settings."
 })
 
 FarmTab:CreateSection("Duped Tokens")
@@ -7647,7 +8191,7 @@ end
 equalPrioritySliders = {}
 buildPriorityTab()
 
-Rayfield:LoadConfiguration()
+DRXQNHUI:LoadConfiguration()
 stopEverything = false
 for tokenName in pairs(equalFarmTokens) do
     tokenWeights[tokenName] = 5000
@@ -7852,7 +8396,7 @@ function countUsefulTokens()
     return count
 end
 
-function getBestTarget(root)
+function getBestTarget(root, skipArrived)
     local zone = getSelectedZone()
     if not zone then
         tokenSelectionReason = "no selected field zone"
@@ -7880,6 +8424,11 @@ function getBestTarget(root)
                 weight = urgentMarkWeight or 12000
             end
             if weight <= 0 then
+                continue
+            end
+            if skipArrived and flatDist(obj.Position, root.Position) <= 3.5 then
+                -- Exclude nearby parts from a new target choice without marking
+                -- unrelated tokens as collected.
                 continue
             end
             local dist = (obj.Position - root.Position).Magnitude
@@ -8304,12 +8853,19 @@ end
 
 function honeyBreakdownText()
     local lines = {}
+    local function escape(text)
+        return tostring(text):gsub("&", "&amp;"):gsub("<", "&lt;"):gsub(">", "&gt;")
+    end
+    local function heading(text)
+        return '<font color="#CBAFFF"><b>' .. escape(text) .. '</b></font>'
+    end
     for _, category in ipairs({ "Honey", "Pollen" }) do
         local bucket = honeyBreakdown[category]
-        table.insert(lines, category)
         if not bucket or bucket.total <= 0 then
-            table.insert(lines, "Nothing yet")
+            table.insert(lines, heading(category))
+            table.insert(lines, "  Nothing yet")
         else
+            table.insert(lines, heading(category) .. '  <font color="#B8B0C6">' .. formatAbbrev(bucket.total) .. ' total</font>')
             local grouped = {}
             for source, amount in pairs(bucket.sources) do
                 local name = shortHoneySource(source)
@@ -8326,9 +8882,8 @@ function honeyBreakdownText()
                 if index > 12 then
                     break
                 end
-                table.insert(lines, string.format("%s   %.1f%%   %s", row.name, row.amount / bucket.total * 100, formatAbbrev(row.amount)))
+                table.insert(lines, string.format('  <font color="#FFFFFF">%s</font>  <font color="#B8B0C6">%s · %.1f%%</font>', escape(row.name), formatAbbrev(row.amount), row.amount / bucket.total * 100))
             end
-            table.insert(lines, "Total   " .. formatAbbrev(bucket.total))
         end
         table.insert(lines, "")
     end
@@ -8338,18 +8893,18 @@ function honeyBreakdownText()
         end
         return string.format("%.1f%%", part / whole * 100)
     end
-    table.insert(lines, "Critical hits")
-    table.insert(lines, string.format("Crit rate   %s   %d/%d", percent(critStats.crits, critStats.hits), critStats.crits, critStats.hits))
-    table.insert(lines, "Crit pollen   " .. formatAbbrev(critStats.critPollen))
-    table.insert(lines, string.format("Super crit rate   %s   %d/%d", percent(critStats.supers, critStats.hits), critStats.supers, critStats.hits))
-    table.insert(lines, "Super crit pollen   " .. formatAbbrev(critStats.superPollen))
+    table.insert(lines, heading("Critical hits"))
+    table.insert(lines, string.format("Crit rate  ·  %s (%d/%d)", percent(critStats.crits, critStats.hits), critStats.crits, critStats.hits))
+    table.insert(lines, "Crit pollen  ·  " .. formatAbbrev(critStats.critPollen))
+    table.insert(lines, string.format("Super crit rate  ·  %s (%d/%d)", percent(critStats.supers, critStats.hits), critStats.supers, critStats.hits))
+    table.insert(lines, "Super crit pollen  ·  " .. formatAbbrev(critStats.superPollen))
     table.insert(lines, "")
-    table.insert(lines, "Goo")
-    table.insert(lines, "Extra honey   " .. formatAbbrev(gooHoney))
+    table.insert(lines, heading("Goo"))
+    table.insert(lines, "Extra honey  ·  " .. formatAbbrev(gooHoney))
     table.insert(lines, "")
-    table.insert(lines, "Full bag")
-    table.insert(lines, "Pollen not stored   " .. formatAbbrev(bagWaste.pollen))
-    table.insert(lines, "Honey gained while full   " .. formatAbbrev(bagWaste.honey))
+    table.insert(lines, heading("Full bag"))
+    table.insert(lines, "Pollen not stored  ·  " .. formatAbbrev(bagWaste.pollen))
+    table.insert(lines, "Honey gained while full  ·  " .. formatAbbrev(bagWaste.honey))
     return table.concat(lines, "\n")
 end
 
@@ -9037,46 +9592,38 @@ function scorchFuelToken(root)
     return best
 end
 
-function collectTokens(humanoid, root)
-    for _ = 1, 8 do
-        if lockedFarmToken and farmTokenStillValid(lockedFarmToken, root) and not insideMarkRadius(lockedFarmToken.Position) then
-            local staying = getBestTarget(root)
-            if staying and insideMarkRadius(staying.Position) then
-                lockedFarmToken = nil
-            end
-        end
-        if not farmTokenStillValid(lockedFarmToken, root) then
+function collectTokens(humanoid, root, yieldOnArrival)
+    fieldTokenArrivedThisCall = false
+    if lockedFarmToken and farmTokenStillValid(lockedFarmToken, root) and not insideMarkRadius(lockedFarmToken.Position) then
+        local staying = getBestTarget(root, true)
+        if staying and insideMarkRadius(staying.Position) then
             lockedFarmToken = nil
         end
-        local target = lockedFarmToken or getBestTarget(root)
-        if not target then
+    end
+    if not farmTokenStillValid(lockedFarmToken, root) then lockedFarmToken = nil end
+    if lockedFarmToken and flatDist(lockedFarmToken.Position, root.Position) <= 3.5 then
+        -- Arrival completes this token task even if its visual part lingers.
+        ignored[lockedFarmToken] = true
+        lockedFarmToken = nil
+        walkCommandTarget = nil
+        walkCommandHumanoid = nil
+        walkCommandAt = 0
+        walkCommandPreciseTarget = nil
+        fieldGatherTurn = "Petals"
+        fieldTokenArrivedThisCall = true
+        if yieldOnArrival then
             return false
-        end
-        local distance = target.Parent and flatDist(target.Position, root.Position) or math.huge
-        if target.Parent and distance <= 2 then
-            -- Within 2 horizontal studs the token task is done. Ignore the lingering part
-            -- and pick another token in this same pass.
-            ignored[target] = true
-            if lockedFarmToken == target then lockedFarmToken = nil end
-            walkCommandTarget = nil
-            walkCommandHumanoid = nil
-            walkCommandAt = 0
-            walkCommandPreciseTarget = nil
-            continue
-        elseif not target.Parent then
-            if lockedFarmToken == target then lockedFarmToken = nil end
-            return false
-        else
-            if lockedFarmToken ~= target then
-                lockedFarmToken = target
-                lockedFarmTokenSince = os.clock()
-            end
-            consoleTarget = getTokenName(target) or "token"
-            steadyMove(humanoid, root, Vector3.new(target.Position.X, root.Position.Y, target.Position.Z), true)
-            return true
         end
     end
-    return false
+    local target = lockedFarmToken or getBestTarget(root, true)
+    if not target or not target.Parent then return false end
+    if lockedFarmToken ~= target then
+        lockedFarmToken = target
+        lockedFarmTokenSince = os.clock()
+    end
+    consoleTarget = getTokenName(target) or "token"
+    steadyMove(humanoid, root, Vector3.new(target.Position.X, root.Position.Y, target.Position.Z), true)
+    return true
 end
 
 function clearFace(humanoid)
@@ -9294,8 +9841,11 @@ function setParagraphText(widget, title, content)
             contentLabel.Text = content
         end
         local titleLabel = widget.Title
-        if title and typeof(titleLabel) == "Instance" and titleLabel:IsA("TextLabel") and titleLabel.Text ~= title then
-            titleLabel.Text = title
+        if title and typeof(titleLabel) == "Instance" and titleLabel:IsA("TextLabel") then
+            local visible = title ~= widget.SectionTitle and title ~= ""
+            titleLabel.Visible = visible
+            local displayTitle = visible and title or ""
+            if titleLabel.Text ~= displayTitle then titleLabel.Text = displayTitle end
         end
         return
     end
@@ -9323,7 +9873,8 @@ function doPrecise(humanoid, root)
     return preciseTick(humanoid, root)
 end
 
-petalRoute = { sign = 0, current = nil }
+petalRoute = { points = nil, index = 1, finishedMembers = nil, field = nil }
+fieldGatherTurn = "Petals"
 
 function fieldStems(root)
     local zone = getSelectedZone()
@@ -9370,19 +9921,65 @@ end
 
 function nextPetalPoint(root, advance, force)
     local stems = fieldStems(root)
+    if petalRoute.field ~= selectedFieldName then
+        petalRoute = { points = nil, index = 1, finishedMembers = nil, field = selectedFieldName }
+    end
     if #stems < 1 then
-        petalRoute.current = nil
-        petalRoute.sign = 0
+        local hadRoute = petalRoute.points ~= nil
+        petalRoute.points = nil
+        petalRoute.finishedMembers = nil
+        if hadRoute then
+            walkCommandTarget = nil
+            walkCommandPreciseTarget = nil
+            walkCommandAt = 0
+        end
         return nil
     end
-    local staying = {}
-    for _, stem in ipairs(stems) do
-        if insideMarkRadius(stem.pos) then
-            table.insert(staying, stem)
+    if petalRoute.points then
+        while petalRoute.index <= #petalRoute.points do
+            local stem = petalRoute.points[petalRoute.index]
+            if stem.obj and stem.obj.Parent and not (advance and flatDist(root.Position, stem.pos) <= 4) then
+                return stem.pos
+            end
+            petalRoute.index += 1
         end
+        petalRoute.finishedMembers = {}
+        for _, stem in ipairs(petalRoute.points) do
+            petalRoute.finishedMembers[stem.obj] = true
+        end
+        petalRoute.points = nil
+        fieldGatherTurn = "Tokens"
+        -- Hand the movement command to the next farm task immediately.
+        walkCommandTarget = nil
+        walkCommandPreciseTarget = nil
+        walkCommandAt = 0
+        return nil
     end
-    if #staying > 0 then
-        stems = staying
+    if petalRoute.finishedMembers then
+        local remainingOld = false
+        local newCount = 0
+        for _, stem in ipairs(stems) do
+            if petalRoute.finishedMembers[stem.obj] then
+                remainingOld = true
+            else
+                newCount += 1
+            end
+        end
+        -- A finished ring may linger visually. Do not revisit it, even when
+        -- its nearest surviving part is behind the character.
+        if remainingOld and newCount < 3 then
+            return nil
+        end
+        if remainingOld then
+            local fresh = {}
+            for _, stem in ipairs(stems) do
+                if not petalRoute.finishedMembers[stem.obj] then
+                    table.insert(fresh, stem)
+                end
+            end
+            stems = fresh
+        end
+        petalRoute.finishedMembers = nil
     end
     local cx, cz = 0, 0
     for _, stem in ipairs(stems) do
@@ -9394,37 +9991,26 @@ function nextPetalPoint(root, advance, force)
     table.sort(stems, function(a, b)
         return math.atan2(a.z - cz, a.x - cx) < math.atan2(b.z - cz, b.x - cx)
     end)
-    local index = nil
-    for i, stem in ipairs(stems) do
-        if stem.obj == petalRoute.current then
-            index = i
-            break
-        end
-    end
     local count = #stems
-    if not index then
-        local bestDist = math.huge
-        index = 1
-        for i, stem in ipairs(stems) do
-            local dist = flatDist(root.Position, stem.pos)
-            if dist < bestDist then
-                bestDist = dist
-                index = i
-            end
+    local bestDist = math.huge
+    local index = 1
+    for i, stem in ipairs(stems) do
+        local dist = flatDist(root.Position, stem.pos)
+        if dist < bestDist then
+            bestDist = dist
+            index = i
         end
-        local ahead = stems[(index % count) + 1]
-        local behind = stems[((index - 2) % count) + 1]
-        petalRoute.sign = flatDist(root.Position, ahead.pos) <= flatDist(root.Position, behind.pos) and 1 or -1
-        petalRoute.current = stems[index].obj
     end
-    local chosen = stems[index]
-    if force or (advance and flatDist(root.Position, chosen.pos) <= 4) then
-        local step = petalRoute.sign >= 0 and 1 or -1
-        local nextIndex = ((index - 1 + step) % count) + 1
-        petalRoute.current = stems[nextIndex].obj
-        chosen = stems[nextIndex]
+    local ahead = stems[(index % count) + 1]
+    local behind = stems[((index - 2) % count) + 1]
+    local step = flatDist(root.Position, ahead.pos) <= flatDist(root.Position, behind.pos) and 1 or -1
+    petalRoute.points = {}
+    petalRoute.index = 1
+    for offset = 0, count - 1 do
+        table.insert(petalRoute.points, stems[((index - 1 + offset * step) % count) + 1])
     end
-    return chosen.pos
+    fieldGatherTurn = "Petals"
+    return nextPetalPoint(root, advance, force)
 end
 
 function findBestPetal(root)
@@ -9433,12 +10019,27 @@ end
 
 function holdPetal(humanoid, root)
     if not farmPetals then
+        if petalRoute.points then
+            walkCommandTarget = nil
+            walkCommandPreciseTarget = nil
+            walkCommandAt = 0
+        end
+        petalRoute.points = nil
+        petalRoute.finishedMembers = nil
         return false
     end
+    local previous = petalRoute.points and petalRoute.points[petalRoute.index]
     local pos = nextPetalPoint(root, true)
     if not pos then
         petalRoute.walking = nil
         return false
+    end
+    if previous and petalRoute.points and petalRoute.points[petalRoute.index] ~= previous then
+        -- The previous petal's MoveTo is finished. Do not apply the reversal
+        -- debounce to the next member of the circle.
+        walkCommandTarget = nil
+        walkCommandPreciseTarget = nil
+        walkCommandAt = 0
     end
     steadyMove(humanoid, root, Vector3.new(pos.X, root.Position.Y, pos.Z), true)
     return true
@@ -9551,10 +10152,11 @@ function balloonReady()
         return false
     end
     local seconds = ai.buffSecondsLeft("Balloon Blessing")
-    if not seconds then
-        return true
+    if type(seconds) ~= "number" or seconds < 0 then
+        diagnosticLog("balloon-timer-unknown", "Balloon conversion held | Balloon Blessing timer unavailable", 5)
+        return false
     end
-    return seconds / 60 <= balloonMinutes
+    return seconds <= (tonumber(balloonMinutes) or 15) * 60
 end
 
 toyPromptAt = 0
@@ -9797,11 +10399,13 @@ function finishHiveArrival(hiveRoot, hiveCommand, goal, look, state)
         hiveMakeCommand = hiveCommand
         convertMaking = false
         convertHoldUntil = nil
+        convertRemoteAt = os.clock() + 0.5
     else
         convertingHome = false
         convertMaking = false
         hiveMakeCommand = nil
         convertHoldUntil = nil
+        convertRemoteAt = nil
         ai.convertAbort = false
         convertFullSince = nil
     end
@@ -10208,9 +10812,16 @@ function continueConvert(humanoid, root)
         convertingHome = false
         return
     end
+    if not convertMaking and convertRemoteAt and os.clock() < convertRemoteAt then
+        -- Let the character finish settling at the hive before requesting honey making.
+        if root then root.Anchored = false end
+        consoleLog("At hive | settling")
+        return
+    end
     if not convertMaking and activateButtonText() == "Make Honey" then
         hiveMakeCommand:FireServer("ToggleHoneyMaking")
         convertMaking = true
+        convertRemoteAt = nil
     end
     local left = pollenLeft()
     if left ~= nil and left <= 0 then
@@ -10221,6 +10832,7 @@ function continueConvert(humanoid, root)
             convertMaking = false
             hiveMakeCommand = nil
             convertHoldUntil = nil
+            convertRemoteAt = nil
         end
     end
     if root then
@@ -10473,35 +11085,6 @@ function runFarmAction(name, humanoid, root)
         end
         return false
     end
-    if name == "Petals" then
-        if doFieldSide(humanoid, root) then
-            explainDecision(fieldSideAction, "visible petals in the selected field take priority over field tokens and normal flames")
-            consoleLog(fieldSideAction)
-            return true
-        end
-        return false
-    end
-    if name == "Tokens" or name == "Token Continue" then
-        if farmTokenStillValid(lockedFarmToken, root) and collectTokens(humanoid, root) then
-            explainDecision("Tokens", "continuing toward the locked token to prevent flame/token direction oscillation")
-            return true
-        end
-        if name == "Token Continue" then
-            return false
-        end
-        if collectTokens(humanoid, root) then
-            explainDecision("Tokens", "highest-weight eligible token selected")
-            return true
-        end
-        return false
-    end
-    if name == "Token Select" then
-        if collectTokens(humanoid, root) then
-            explainDecision("Tokens", "highest-weight eligible token selected")
-            return true
-        end
-        return false
-    end
     if name == "Flames" then
         if holdFarmFlame(humanoid, root) then
             explainDecision("Flames", "field flame rules returned an eligible action")
@@ -10509,6 +11092,42 @@ function runFarmAction(name, humanoid, root)
             return true
         end
         return false
+    end
+    return false
+end
+
+function runFieldGather(humanoid, root)
+    -- Finish a started ring or token walk before alternating tasks. A ring is
+    -- one turn, while one token arrival is the other turn.
+    if petalRoute.points then
+        if doFieldSide(humanoid, root) then
+            explainDecision("Petals", "continuing the current ring")
+            return true
+        end
+    end
+    if farmTokenStillValid(lockedFarmToken, root) or fieldGatherTurn == "Tokens" then
+        if collectTokens(humanoid, root, true) then
+            explainDecision("Tokens", "walking to the selected field token")
+            return true
+        end
+        local tokenArrived = fieldTokenArrivedThisCall
+        if doFieldSide(humanoid, root) then
+            explainDecision("Petals", "walking one pass around the visible ring")
+            return true
+        end
+        if tokenArrived and collectTokens(humanoid, root) then
+            explainDecision("Tokens", "no petal ring is ready; selecting the next token")
+            return true
+        end
+        return false
+    end
+    if doFieldSide(humanoid, root) then
+        explainDecision("Petals", "walking one pass around the visible ring")
+        return true
+    end
+    if collectTokens(humanoid, root) then
+        explainDecision("Tokens", "no petal ring is ready; selecting a token")
+        return true
     end
     return false
 end
@@ -10530,8 +11149,19 @@ function runFarmActions(humanoid, root)
             table.insert(order, { name = name, index = index })
         end
     end
+    local fieldGatherChecked = false
     for _, item in ipairs(order) do
-        if runFarmAction(item.name, humanoid, root) then
+        local gathering = item.name == "Petals" or item.name == "Tokens" or item.name == "Token Continue" or item.name == "Token Select"
+        local handled = false
+        if gathering then
+            if not fieldGatherChecked then
+                fieldGatherChecked = true
+                handled = runFieldGather(humanoid, root)
+            end
+        else
+            handled = runFarmAction(item.name, humanoid, root)
+        end
+        if handled then
             faceTowardFlame(humanoid, root)
             return true
         end
@@ -10753,6 +11383,19 @@ tokenHubConnect(RunService.Heartbeat, function(delta)
         readAbilities()
     end
     perfMeasure("sense", senseStarted)
+    -- Issue movement before the periodic snapshot, logs, and live UI text.
+    -- Snapshot state is refreshed just after this decision for the next frame.
+    local farmHumanoid, farmRoot = getCharacter()
+    local farmStarted = os.clock()
+    if farmHumanoid and farmRoot then
+        local farmOk, farmErr = pcall(farmDecision, farmHumanoid, farmRoot)
+        if not farmOk and farmErr ~= lastFarmErr then
+            lastFarmErr = farmErr
+            consoleLog("Farm error | " .. tostring(farmErr))
+            warn("[Token Hub] " .. tostring(farmErr))
+        end
+    end
+    perfMeasure("farm", farmStarted)
     local captureStarted = os.clock()
     if now - (captureClock or 0) >= 0.25 then
         captureClock = now
@@ -10780,6 +11423,7 @@ tokenHubConnect(RunService.Heartbeat, function(delta)
         end
     end
 
+    local readoutStarted = os.clock()
     if buffReadout and os.clock() - lastBuffReadout >= 0.2 then
         lastBuffReadout = os.clock()
         pcall(showBuffMonitor, buildBuffText())
@@ -10809,7 +11453,6 @@ tokenHubConnect(RunService.Heartbeat, function(delta)
             { planterPlanReadout, "Nectar Plan", planterPlanLines },
             { planterTimerReadout, "Planter Timers", planterTimerLines },
             { consoleReadout, "Console", consoleBody },
-            { experiment.readout, "Experiment", experimentStatusText }
         }
         readoutJobIndex = 1
     end
@@ -10826,18 +11469,7 @@ tokenHubConnect(RunService.Heartbeat, function(delta)
             readoutJobs = nil
         end
     end
-
-    local farmHumanoid, farmRoot = getCharacter()
-    local farmStarted = os.clock()
-    if farmHumanoid and farmRoot then
-        local farmOk, farmErr = pcall(farmDecision, farmHumanoid, farmRoot)
-        if not farmOk and farmErr ~= lastFarmErr then
-            lastFarmErr = farmErr
-            consoleLog("Farm error | " .. tostring(farmErr))
-            warn("[Token Hub] " .. tostring(farmErr))
-        end
-    end
-    perfMeasure("farm", farmStarted)
+    perfMeasure("readout", readoutStarted)
     if not travelThisFrame and not preciseWalkingThisFrame and not convertingHome and not magicBeanHeldRoot then
         local _, idleRoot = getCharacter()
         if idleRoot and (travelGoal or typeof(travelTween) == "Instance" or idleRoot.Anchored or travelNoclip) then
