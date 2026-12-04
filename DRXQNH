@@ -1088,6 +1088,7 @@ function drawFieldCenter(active)
 end
 
 sprinklerPlaced = false
+autoSprinkler = false
 
 function sprinklerNearMiddle(middle)
     local gadgets = workspace:FindFirstChild("Gadgets")
@@ -1113,22 +1114,26 @@ function placeSprinkler(humanoid, root)
     if not middle or not humanoid or not root then
         return false
     end
-    if sprinklerNearMiddle(middle) then
-        sprinklerPlaced = true
-        return false
-    end
     local offset = Vector3.new(root.Position.X - middle.X, 0, root.Position.Z - middle.Z)
-    if offset.Magnitude > 8 then
-        steadyMove(humanoid, root, middle)
-        return true
+    if offset.Magnitude > 2.5 then
+        return false
     end
     local events = game:GetService("ReplicatedStorage"):FindFirstChild("Events")
     local command = events and events:FindFirstChild("PlayerActivesCommand")
-    if command then
-        command:FireServer({ Name = "Sprinkler Builder" })
+    if not command or not command:IsA("RemoteEvent") then
+        diagnosticLog("sprinkler-remote", "Auto Sprinkler | PlayerActivesCommand is unavailable", 2)
+        return false
     end
+    local ok, err = pcall(function()
+        command:FireServer({ Name = "Sprinkler Builder" })
+    end)
+    if not ok then
+        diagnosticLog("sprinkler-send", "Auto Sprinkler | " .. tostring(err), 2)
+        return false
+    end
+    -- This records a sent request, not server-confirmed placement.
     sprinklerPlaced = true
-    return false
+    return true
 end
 
 -- ===================== FLAME HEAT =====================
@@ -6686,6 +6691,15 @@ FieldDropdown = Tab:CreateDropdown({
     end
 })
 
+Tab:CreateToggle({
+    Name = "Auto Sprinkler On Field Arrival",
+    CurrentValue = false,
+    Flag = "AutoSprinklerOnFieldArrival",
+    Callback = function(Value)
+        autoSprinkler = Value
+    end
+})
+
 task.spawn(function()
     local replicatedStorage = game:GetService("ReplicatedStorage")
     local events = replicatedStorage:WaitForChild("Events")
@@ -11084,6 +11098,77 @@ end
 
 returnFieldTarget = nil
 returnFieldName = nil
+returnFieldPhase = nil
+returnFieldReadyAt = nil
+returnFieldSprinklerNextAt = nil
+returnFieldSprinklerDeadline = nil
+
+function resetFieldReturn()
+    returnFieldTarget = nil
+    returnFieldName = nil
+    returnFieldPhase = nil
+    returnFieldReadyAt = nil
+    returnFieldSprinklerNextAt = nil
+    returnFieldSprinklerDeadline = nil
+end
+
+function serviceFieldReturn(humanoid, root, zone)
+    if returnFieldName and returnFieldName ~= selectedFieldName then
+        resetFieldReturn()
+    end
+    if not zone then
+        resetFieldReturn()
+        return false
+    end
+    if not returnFieldTarget then
+        if isInsideField(root.Position, zone) then return false end
+        local center = fieldAnchor()
+        if not center then return false end
+        returnFieldTarget = center
+        returnFieldName = selectedFieldName
+        returnFieldPhase = "travel"
+    end
+    local goal = standGoal(humanoid, root, returnFieldTarget)
+    if returnFieldPhase ~= "travel" and (not isInsideField(root.Position, zone) or flatDist(root.Position, goal) > 2.5) then
+        returnFieldPhase = "travel"
+    end
+    if returnFieldPhase == "travel" then
+        local fieldName = returnFieldName
+        travelMove(humanoid, root, returnFieldTarget, true, function()
+            if returnFieldName ~= fieldName or selectedFieldName ~= fieldName then return end
+            returnFieldPhase = "settle"
+            returnFieldReadyAt = os.clock() + 0.5
+            humanoid:MoveTo(root.Position)
+        end)
+        explainDecision("Return to field", "tweening to the selected field center")
+        return true
+    end
+    local now = os.clock()
+    if returnFieldPhase == "settle" then
+        if now < (returnFieldReadyAt or now) then
+            explainDecision("Field arrival", "waiting 0.5 seconds at the center")
+            return true
+        end
+        returnFieldPhase = "sprinkler"
+        returnFieldSprinklerNextAt = 0
+        returnFieldSprinklerDeadline = now + 2
+    end
+    if returnFieldPhase == "sprinkler" and autoSprinkler then
+        if now < (returnFieldSprinklerNextAt or 0) then
+            return true
+        end
+        returnFieldSprinklerNextAt = now + 0.5
+        if not placeSprinkler(humanoid, root) then
+            if now < (returnFieldSprinklerDeadline or now) then
+                explainDecision("Field arrival", "waiting to send the sprinkler request")
+                return true
+            end
+            diagnosticLog("sprinkler-timeout", "Auto Sprinkler | request unavailable after arrival; farming resumed without confirmed placement", 2)
+        end
+    end
+    resetFieldReturn()
+    return false
+end
 
 function runFarmAction(name, humanoid, root)
     if name == "Precise" then
@@ -11218,8 +11303,7 @@ function holdMagicBeanMode(humanoid, root)
         preciseClearMotion()
         farmPath = nil
         farmPathQueue = nil
-        returnFieldTarget = nil
-        returnFieldName = nil
+        resetFieldReturn()
         if convertingHome then
             -- Stop a conversion started by this script before holding at the current spot.
             if convertMaking and hiveMakeCommand then
@@ -11257,8 +11341,7 @@ function farmDecision(humanoid, root)
     end
     if stopEverything or not autoFarm then
         clearSmileyTrip()
-        returnFieldTarget = nil
-        returnFieldName = nil
+        resetFieldReturn()
         if typeof(preciseClearMotion) == "function" then
             preciseClearMotion()
         end
@@ -11333,10 +11416,13 @@ function farmDecision(humanoid, root)
     if useCustomSpeed then
         humanoid.WalkSpeed = customSpeed
     end
+    if returnFieldTarget then
+        releaseStandForPriority()
+        if serviceFieldReturn(humanoid, root, zone) then return end
+    end
     if autoPlanters and servicePlanters(humanoid, root) then
         releaseStandForPriority()
-        returnFieldTarget = nil
-        returnFieldName = nil
+        resetFieldReturn()
         explainDecision("Planters", "visiting an owned mature planter or carrying out the highest-priority nectar assignment")
         faceTowardFlame(humanoid, root)
         return
@@ -11351,28 +11437,9 @@ function farmDecision(humanoid, root)
         faceTowardFlame(humanoid, root)
         return
     end
-    if returnFieldName ~= selectedFieldName then
-        returnFieldTarget = nil
-        returnFieldName = nil
-    end
-    if zone and (not isInsideField(root.Position, zone) or returnFieldTarget) then
+    if zone and not isInsideField(root.Position, zone) then
         releaseStandForPriority()
-        if not returnFieldTarget then
-            local back = clampInsideField(root.Position)
-            local lift = (humanoid.HipHeight or 2) + root.Size.Y * 0.5
-            local surface = fieldAnchor()
-            local surfaceY = surface and surface.Y or root.Position.Y - lift
-            returnFieldTarget = Vector3.new(back.X, surfaceY, back.Z)
-            returnFieldName = selectedFieldName
-        end
-        local fieldGoal = standGoal(humanoid, root, returnFieldTarget)
-        if (root.Position - fieldGoal).Magnitude > 2.5 then
-            travelMove(humanoid, root, returnFieldTarget, true)
-            explainDecision("Return to field", "travelling to the selected field at its surface height")
-            return
-        end
-        returnFieldTarget = nil
-        returnFieldName = nil
+        if serviceFieldReturn(humanoid, root, zone) then return end
     end
     if runFarmActions(humanoid, root) then
         return
