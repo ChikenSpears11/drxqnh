@@ -7266,11 +7266,6 @@ ToysTab:CreateToggle({
     end
 })
 
-stickerCooldownReadout = ToysTab:CreateParagraph({
-    Title = "Sticker Stack Cooldown",
-    Content = "Cooldown shows here after a collect attempt"
-})
-
 ToysTab:CreateSection("Materials")
 
 autoStinger = false
@@ -11943,9 +11938,6 @@ tokenHubConnect(RunService.Heartbeat, function(delta)
             end },
             { toyCooldownReadout, "Toy Cooldowns", function()
                 return toyCooldownLines(true)
-            end },
-            { stickerCooldownReadout, "Sticker Stack Cooldown", function()
-                return toyCooldownLines(false)
             end },
             { planterPlanReadout, "Nectar Plan", planterPlanLines },
             { planterTimerReadout, "Planter Timers", planterTimerLines },
