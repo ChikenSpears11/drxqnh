@@ -5503,6 +5503,9 @@ function drxSaveConfiguration()
                 makefolder(DRXQNHUI.folder)
             end
             writefile(DRXQNHUI.path, HttpService:JSONEncode(DRXQNHUI.flagValues or {}))
+            if activeConfigName and type(drxSaveProfileSnapshot) == "function" then
+                drxSaveProfileSnapshot(activeConfigName, DRXQNHUI.flagValues)
+            end
         end)
     end)
 end
@@ -6019,6 +6022,8 @@ function DRXQNHUI:LoadConfiguration()
     pcall(function()
         if type(readfile) == "function" and (type(isfile) ~= "function" or isfile(self.path)) then
             self.flagValues = HttpService:JSONDecode(readfile(self.path))
+        elseif type(readfile) == "function" and type(isfile) == "function" and isfile(self.folder .. "/Settings.rfld") then
+            self.flagValues = HttpService:JSONDecode(readfile(self.folder .. "/Settings.rfld"))
         end
     end)
     if type(self.flagValues) ~= "table" then self.flagValues = {} end
@@ -6052,7 +6057,7 @@ VisualsTab = Window:CreateTab("Visuals", 4483362458)
 StatsTab = Window:CreateTab("Stats", 4483362458)
 DebugTab = Window:CreateTab("Debug", 4483362458)
 CombatTab = Window:CreateTab("Combat", 4483362458)
-WebhookTab = Window:CreateTab("Webhook", 4483362458)
+ConfigTab = Window:CreateTab("Config", 4483362458)
 StatsTab:CreateParagraph({
     Title = "How the real percent works",
     Content = "Pick a stat, then set the multipliers already included in its sheet number, such as nectars. Add amount is applied before those multipliers. Multiply by is an extra multiplier after that. Each row uses its own included multiplier."
@@ -6129,10 +6134,155 @@ CombatTab:CreateParagraph({
     Title = "Combat",
     Content = "Nothing here yet"
 })
-WebhookTab:CreateParagraph({
-    Title = "Webhook",
-    Content = "Nothing here yet"
+ConfigTab:CreateSection("Saved Configs")
+configProfilesReady = false
+configProfileNames = {}
+activeConfigName = "Default"
+configFolderPath = function()
+    return DRXQNHUI.folder .. "/Configs"
+end
+
+function drxConfigSafeName(name)
+    name = tostring(name or "")
+    name = string.gsub(name, "[^%w _%-]", "")
+    name = string.gsub(name, "^%s+", "")
+    name = string.gsub(name, "%s+$", "")
+    return string.sub(name, 1, 40)
+end
+
+function drxConfigPath(name)
+    return configFolderPath() .. "/" .. name .. ".json"
+end
+
+function drxConfigSnapshot(values)
+    local snapshot = {}
+    for flag, value in pairs(values or {}) do
+        if flag ~= "ConfigProfile" and flag ~= "ConfigName" then snapshot[flag] = value end
+    end
+    return snapshot
+end
+
+function drxSaveProfileSnapshot(name, values)
+    name = drxConfigSafeName(name)
+    if name == "" or type(writefile) ~= "function" then return false end
+    pcall(function()
+        if type(isfolder) == "function" and type(makefolder) == "function" then
+            if not isfolder(DRXQNHUI.folder) then makefolder(DRXQNHUI.folder) end
+            if not isfolder(configFolderPath()) then makefolder(configFolderPath()) end
+        end
+    end)
+    return pcall(function()
+        writefile(drxConfigPath(name), HttpService:JSONEncode(drxConfigSnapshot(values)))
+    end)
+end
+
+function drxListConfigProfiles()
+    local names = {}
+    if type(listfiles) == "function" then
+        local ok, files = pcall(listfiles, configFolderPath())
+        if ok and type(files) == "table" then
+            for _, path in ipairs(files) do
+                path = string.gsub(tostring(path), "\\", "/")
+                local name = string.match(path, "([^/]+)%.json$")
+                if name then table.insert(names, name) end
+            end
+        end
+    end
+    table.sort(names)
+    return names
+end
+
+function drxRefreshConfigProfiles(selectName)
+    configProfileNames = drxListConfigProfiles()
+    if #configProfileNames == 0 then configProfileNames = { "Default" } end
+    if configProfileDropdown then
+        configProfileDropdown:Refresh(configProfileNames)
+        if selectName and table.find(configProfileNames, selectName) then
+            drxSetDropdown(configProfileDropdown, { selectName }, false)
+        end
+    end
+end
+
+function drxLoadConfigProfile(name)
+    name = drxConfigSafeName(name)
+    if name == "" or type(readfile) ~= "function" then return false end
+    local ok, values = pcall(function()
+        return HttpService:JSONDecode(readfile(drxConfigPath(name)))
+    end)
+    if not ok or type(values) ~= "table" then
+        if configStatusReadout then configStatusReadout:Set("Could not read config: " .. name) end
+        return false
+    end
+    DRXQNHUI.loaded = false
+    for flag, value in pairs(values) do
+        local control = DRXQNHUI.flags[flag]
+        if control then pcall(function() control:Set(value) end) end
+    end
+    DRXQNHUI.flagValues = drxConfigSnapshot(values)
+    activeConfigName = name
+    DRXQNHUI.flagValues.ConfigProfile = name
+    DRXQNHUI.loaded = true
+    drxSetDropdown(configProfileDropdown, { name }, false)
+    drxSaveConfiguration()
+    if configStatusReadout then configStatusReadout:Set("Loaded " .. name) end
+    return true
+end
+
+function drxCreateConfigProfile()
+    local name = drxConfigSafeName(configNameInput and configNameInput.Value)
+    if name == "" then
+        if configStatusReadout then configStatusReadout:Set("Enter a config name first") end
+        return
+    end
+    local path = drxConfigPath(name)
+    if type(isfile) == "function" and isfile(path) then
+        if configStatusReadout then configStatusReadout:Set(name .. " already exists; choose another name") end
+        return
+    end
+    if not drxSaveProfileSnapshot(name, DRXQNHUI.flagValues) then
+        if configStatusReadout then configStatusReadout:Set("Could not save config; check file access") end
+        return
+    end
+    activeConfigName = name
+    DRXQNHUI.flagValues.ConfigProfile = name
+    drxRefreshConfigProfiles(name)
+    drxSaveConfiguration()
+    if configStatusReadout then configStatusReadout:Set("Created " .. name .. " from current settings") end
+end
+
+function drxExportConfigClipboard()
+    local clipboard = setclipboard or toclipboard or set_clipboard
+    if type(clipboard) ~= "function" then
+        if configStatusReadout then configStatusReadout:Set("Clipboard export is unavailable in this executor") end
+        return
+    end
+    local ok = pcall(clipboard, HttpService:JSONEncode(drxConfigSnapshot(DRXQNHUI.flagValues)))
+    if configStatusReadout then
+        configStatusReadout:Set(ok and "Current settings copied as JSON" or "Clipboard export failed")
+    end
+end
+
+configProfileDropdown = ConfigTab:CreateDropdown({
+    Name = "Saved Config",
+    Options = { "Default" },
+    CurrentOption = { "Default" },
+    MultipleOptions = false,
+    Flag = "ConfigProfile",
+    Callback = function(options)
+        local name = readDropdownOption(options)
+        if configProfilesReady and name and name ~= activeConfigName then drxLoadConfigProfile(name) end
+    end
 })
+configNameInput = ConfigTab:CreateInput({
+    Name = "New Config Name",
+    PlaceholderText = "Example: Boosting",
+    CurrentValue = "",
+    RemoveTextAfterFocusLost = false,
+    Flag = "ConfigName"
+})
+ConfigTab:CreateButton({ Name = "Create New Config", Callback = drxCreateConfigProfile })
+ConfigTab:CreateButton({ Name = "Export Config to Clipboard", Callback = drxExportConfigClipboard })
+configStatusReadout = ConfigTab:CreateParagraph({ Title = "Config Status", Content = "Default profile will use your current saved settings" })
 
 smileyWaitBoost = false
 smileyMinDupes = 5
