@@ -7972,12 +7972,13 @@ function holdXflameCamp(humanoid, root)
     if not humanoid or not root or not campAt then
         return false
     end
-    if typeof(releaseTravel) == "function" then
+    if travelGoal or typeof(travelTween) == "Instance" or root.Anchored or travelNoclip then
         releaseTravel(root)
     end
     preciseRouteLocked = true
     preciseStraight = true
     humanoid.AutoRotate = true
+    root.AssemblyLinearVelocity = Vector3.zero
     humanoid:MoveTo(Vector3.new(campAt.X, root.Position.Y, campAt.Z))
     return true
 end
@@ -8013,7 +8014,7 @@ function updateScorchAndXflame(humanoid, root)
     -- deciding to trigger Scorching Star, not the X-Flame 0-25 charge.
     local cutoffReached = (boost or 0) >= (scorchCutoff or 100)
     if xflameCamp and xflameCampUntil > 0 then
-        if not scorchIsUp() or not campXflame or now >= xflameCampUntil or cutoffReached then
+        if not campXflame or now >= xflameCampUntil or cutoffReached then
             finishXflameCamp(humanoid, root)
             return false
         end
@@ -11679,6 +11680,15 @@ function farmDecision(humanoid, root)
         return
     end
     preciseObservePendingGreen()
+    -- Once X-Flame has fired during Scorching Star, no farm task may move the
+    -- character away from its saved activation position before the camp ends.
+    if xflameCamp and xflameCampUntil > 0 then
+        if updateScorchAndXflame(humanoid, root) then
+            releaseStandForPriority()
+            explainDecision("X-Flame camp", "holding the activation position until the timer or Scorch cutoff")
+            return
+        end
+    end
     if boostMode then
         local selectedZone = selectedFieldName and flowerZones:FindFirstChild(selectedFieldName)
         if travelGoal and (not selectedZone or not isInsideField(travelGoal, selectedZone)) then
