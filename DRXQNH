@@ -6612,39 +6612,71 @@ function planterPartPos(inst)
     return part and part.Position
 end
 
+planterRecordsCache = { at = -math.huge, records = {}, readable = false }
 function readLocalPlanterRecords()
+    local now = os.clock()
+    if now - planterRecordsCache.at < 0.35 then
+        local current = {}
+        for _, planter in ipairs(planterRecordsCache.records) do
+            if planter.IsMine == true and planter.Active == true then
+                table.insert(current, planter)
+            end
+        end
+        return current, planterRecordsCache.readable
+    end
     local records, seen = {}, {}
-    local ok, loadPlanter = pcall(function()
-        local module = require(game:GetService("ReplicatedStorage"):FindFirstChild("LocalPlanters"))
-        return module and module.LoadPlanter
-    end)
+    local moduleScript = game:GetService("ReplicatedStorage"):FindFirstChild("LocalPlanters")
+    local ok, module = pcall(function() return moduleScript and require(moduleScript) end)
     local getups = debug and debug.getupvalues
     local getup = debug and debug.getupvalue
-    if not ok or type(loadPlanter) ~= "function" or (type(getups) ~= "function" and type(getup) ~= "function") then
+    if not ok or type(module) ~= "table" or (type(getups) ~= "function" and type(getup) ~= "function") then
+        planterRecordsCache = { at = now, records = records, readable = false }
         return records, false
     end
-    local upvalues = {}
-    if type(getups) == "function" then
-        local upsOk, values = pcall(getups, loadPlanter)
-        if upsOk and type(values) == "table" then upvalues = values end
-    else
-        for index = 1, 100 do
-            local upsOk, _, value = pcall(getup, loadPlanter, index)
-            if not upsOk or value == nil then break end
-            table.insert(upvalues, value)
-        end
-    end
-    for _, upvalue in pairs(upvalues) do
-        if type(upvalue) == "table" then
-            for _, planter in pairs(upvalue) do
-                if type(planter) == "table" and planter.ActorID and planter.IsMine == true and not seen[planter.ActorID] then
-                    seen[planter.ActorID] = true
+
+    local readable = false
+    local function inspect(value, isRegistry)
+        if type(value) ~= "table" then return end
+        if isRegistry then readable = true end
+        for _, planter in pairs(value) do
+            if type(planter) == "table" and planter.ActorID ~= nil
+                and planter.IsMine == true and planter.Active == true then
+                local id = tostring(planter.ActorID)
+                if not seen[id] then
+                    seen[id] = true
                     table.insert(records, planter)
                 end
             end
         end
     end
-    return records, next(upvalues) ~= nil
+    local function scan(fn, isRegistry)
+        if type(fn) ~= "function" then return end
+        local foundTable = false
+        if type(getups) == "function" then
+            local upsOk, values = pcall(getups, fn)
+            if upsOk and type(values) == "table" then
+                for _, value in pairs(values) do
+                    if type(value) == "table" then foundTable = true end
+                    inspect(value, isRegistry)
+                end
+            end
+        end
+        if not foundTable and type(getup) == "function" then
+            for index = 1, 16 do
+                -- Some executors return the value alone; others return name, value.
+                local upOk, first, second = pcall(getup, fn, index)
+                if upOk then inspect(type(second) == "table" and second or first, isRegistry) end
+            end
+        end
+    end
+
+    -- UnloadPlanter captures the complete registry and the owned-planter list.
+    -- CheckForNearbyHarvestablePlanters also captures the owned list.
+    scan(module.UnloadPlanter, true)
+    scan(module.CheckForNearbyHarvestablePlanters, true)
+    scan(module.LoadPlanter, false)
+    planterRecordsCache = { at = now, records = records, readable = readable }
+    return records, readable
 end
 
 function planterTimerLines()
