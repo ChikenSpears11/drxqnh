@@ -6939,8 +6939,13 @@ FarmTab:CreateToggle({
     Callback = function(Value)
         campXflame = Value
         if not Value then
+            if xflameCamp then
+                preciseRouteLocked = false
+                preciseStraight = false
+            end
             xflameCamp = false
             xflameCampUntil = 0
+            xflameSpawnPos = nil
         end
     end
 })
@@ -7753,33 +7758,48 @@ function holdXflameCamp(humanoid, root)
     return true
 end
 
+function finishXflameCamp(humanoid, root)
+    xflameCamp = false
+    xflameCampUntil = -1
+    xflameSpawnPos = nil
+    preciseRouteLocked = false
+    preciseStraight = false
+    if humanoid and root then humanoid:MoveTo(root.Position) end
+end
+
 function updateScorchAndXflame(humanoid, root)
     catchXflameSpawn(root)
     drawFieldCenter(xflameCenterLocked())
-    if not autoScorch then
-        xflameCamp = false
+    if not autoScorch and not xflameCamp and not (campXflame and scorchIsUp()) then
         return false
     end
     local xflame = abilityState[2594637519]
     local scorch = abilityState[5101327864]
     local xcount = xflame and xflame.mode == "count" and (xflame.count or 0) or nil
     local scount = scorch and scorch.mode == "count" and (scorch.count or 0) or nil
-    if scount and scount >= 30 then
+    if autoScorch and scount and scount >= 30 then
         local boost = boostStacksForScorch()
         if not boost or boost <= (scorchCutoff or 100) then
             pressAbility(5101327864)
         end
     end
-    if xflameCamp and xflameCampUntil > os.clock() then
-        if not scorchIsUp() or not campXflame then
-            xflameCamp = false
-            xflameCampUntil = -1
+    local now = os.clock()
+    local boost = boostStacksForScorch()
+    -- Scorch Cutoff is measured with the same boost-stack value used when
+    -- deciding to trigger Scorching Star, not the X-Flame 0-25 charge.
+    local cutoffReached = (boost or 0) >= (scorchCutoff or 100)
+    if xflameCamp and xflameCampUntil > 0 then
+        if not scorchIsUp() or not campXflame or now >= xflameCampUntil or cutoffReached then
+            finishXflameCamp(humanoid, root)
             return false
         end
         if holdXflameCamp(humanoid, root) then
-            xflameCamp = true
             return true
         end
+        return false
+    end
+    if xflameCampUntil > 0 then
+        finishXflameCamp(humanoid, root)
         return false
     end
     if not xcount or xcount < 25 then
@@ -7801,18 +7821,31 @@ function updateScorchAndXflame(humanoid, root)
     if xflameCampUntil == -2 or xflameCampUntil == -1 then
         return false
     end
-    local campFor = xflameCampTime or 0
-    if campFor <= 0 then
+    if not isInsideField(root.Position, getSelectedZone()) then
+        return false
+    end
+    if cutoffReached then
         noteXflameSpawn(root)
         pressAbility(2594637519)
-        xflameCamp = false
         xflameCampUntil = -1
+        return false
+    end
+    local campFor = xflameCampTime or 0
+    if campFor <= 0 then
+        if pressAbility(2594637519) then
+            noteXflameSpawn(root)
+            xflameCamp = false
+            xflameCampUntil = -1
+        end
         return false
     end
     if xflameCampUntil == 0 then
         noteXflameSpawn(root)
-        pressAbility(2594637519)
-        xflameCampUntil = os.clock() + campFor
+        if not pressAbility(2594637519) then return false end
+        -- A new camp replaces any interrupted precise route; it can be
+        -- selected again after the camp finishes if its marks still exist.
+        preciseClearMotion()
+        xflameCampUntil = now + campFor
     end
     if holdXflameCamp(humanoid, root) then
         xflameCamp = true
@@ -11371,6 +11404,30 @@ function farmDecision(humanoid, root)
         continueConvert(humanoid, root)
         return
     end
+    -- Once a field return starts, crossing the zone boundary does not end it.
+    -- Finish the center tween, settle, and handle the sprinkler before tasks.
+    if returnFieldTarget then
+        releaseStandForPriority()
+        if serviceFieldReturn(humanoid, root, getSelectedZone()) then return end
+    end
+    local campReady = campXflame and scorchIsUp() and (xflameCount() or 0) >= 25
+    if campReady and not isInsideField(root.Position, getSelectedZone()) then
+        local campZone = getSelectedZone()
+        if campZone then
+            releaseStandForPriority()
+            if serviceFieldReturn(humanoid, root, campZone) then
+                explainDecision("X-Flame camp", "returning to the field center before activating X-Flame")
+                return
+            end
+        end
+    end
+    if xflameCamp or campReady then
+        if updateScorchAndXflame(humanoid, root) then
+            releaseStandForPriority()
+            explainDecision("X-Flame camp", "holding the activated X-Flame until the camp timer or Scorch cutoff")
+            return
+        end
+    end
     if smileyTrip.id then
         if grabSmiley(humanoid, root) then
             explainDecision("Smiley", "finishing the locked Smiley trip before selecting another task")
@@ -11420,10 +11477,6 @@ function farmDecision(humanoid, root)
     end
     if useCustomSpeed then
         humanoid.WalkSpeed = customSpeed
-    end
-    if returnFieldTarget then
-        releaseStandForPriority()
-        if serviceFieldReturn(humanoid, root, zone) then return end
     end
     if autoPlanters and servicePlanters(humanoid, root) then
         releaseStandForPriority()
