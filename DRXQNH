@@ -946,8 +946,13 @@ function isInsideField(position, zone)
     return pointInPart(part, position)
 end
 
+function activeFarmFieldName()
+    return planterLinkStay and planterLinkStay.field or selectedFieldName
+end
+
 function clampInsideField(pos)
-    local zone = selectedFieldName and flowerZones:FindFirstChild(selectedFieldName)
+    local fieldName = activeFarmFieldName()
+    local zone = fieldName and flowerZones:FindFirstChild(fieldName)
     local part = fieldPart(zone)
     if not part or not pos then
         return pos
@@ -963,7 +968,8 @@ function clampInsideField(pos)
 end
 
 function stepInsideField(fromPos, toPos)
-    local zone = selectedFieldName and flowerZones:FindFirstChild(selectedFieldName)
+    local fieldName = activeFarmFieldName()
+    local zone = fieldName and flowerZones:FindFirstChild(fieldName)
     if not zone or not fromPos or not toPos then
         return toPos
     end
@@ -980,8 +986,8 @@ function stepInsideField(fromPos, toPos)
 end
 
 function getSelectedZone()
-    if not selectedFieldName then return nil end
-    return flowerZones:FindFirstChild(selectedFieldName)
+    local fieldName = activeFarmFieldName()
+    return fieldName and flowerZones:FindFirstChild(fieldName) or nil
 end
 
 function getWorldPosition(obj)
@@ -1013,8 +1019,8 @@ function fieldStandPos()
     return Vector3.new(part.Position.X, top.Y, part.Position.Z)
 end
 
-function fieldAnchor()
-    local part = fieldPart(getSelectedZone())
+function fieldAnchor(zoneOverride)
+    local part = fieldPart(zoneOverride or getSelectedZone())
     if not part then
         return nil, nil
     end
@@ -6152,6 +6158,9 @@ Tab = FarmTab
 autoPolarBear = false
 
 autoPlanters = false
+planterPlacementTrip = nil
+planterClaimPending = nil
+planterLinkStay = nil
 -- The saved HarvestPercent setting predates the Claim at percent control.
 -- Use the same value for the active planter claim threshold by default.
 planterClaimPercent = 20
@@ -6179,6 +6188,12 @@ PlantersTab:CreateToggle({
     Flag = "AutoPlanters",
     Callback = function(Value)
         autoPlanters = Value
+        if not Value then
+            planterPlacementTrip = nil
+            planterClaimPending = nil
+            planterLinkStay = nil
+            if typeof(resetFieldReturn) == "function" then resetFieldReturn() end
+        end
     end
 })
 
@@ -6311,7 +6326,7 @@ function readLocalPlanterRecords()
     local getups = debug and debug.getupvalues
     local getup = debug and debug.getupvalue
     if not ok or type(loadPlanter) ~= "function" or (type(getups) ~= "function" and type(getup) ~= "function") then
-        return records
+        return records, false
     end
     local upvalues = {}
     if type(getups) == "function" then
@@ -6334,7 +6349,7 @@ function readLocalPlanterRecords()
             end
         end
     end
-    return records
+    return records, next(upvalues) ~= nil
 end
 
 function planterTimerLines()
@@ -6512,9 +6527,22 @@ function planterRecordPosition(record)
     return nil
 end
 
+function planterRecordFieldName(record)
+    local fieldName = record and record.Field
+    if typeof(fieldName) == "string" and flowerZones:FindFirstChild(fieldName) then
+        return fieldName
+    end
+    local pos = planterRecordPosition(record)
+    if not pos then return nil end
+    for _, zone in ipairs(flowerZones:GetChildren()) do
+        if isInsideField(pos, zone) then return zone.Name end
+    end
+    return nil
+end
+
 function servicePlanters(humanoid, root)
     if not autoPlanters or not humanoid or not root then return false end
-    local records = readLocalPlanterRecords()
+    local records, readable = readLocalPlanterRecords()
     local owned = {}
     for _, record in ipairs(records) do
         if record.IsMine == true then
@@ -6523,6 +6551,35 @@ function servicePlanters(humanoid, root)
         end
     end
     local now = os.clock()
+    if planterClaimPending then
+        local pending = planterClaimPending
+        local stillOwned = false
+        for _, record in ipairs(owned) do
+            if tostring(record.ActorID) == pending.actorId then
+                stillOwned = true
+                break
+            end
+        end
+        if readable and not stillOwned then
+            planterClaimPending = nil
+            planterFirstObservedAt[tonumber(pending.actorId) or pending.actorId] = nil
+            if pending.field and flowerZones:FindFirstChild(pending.field) then
+                planterLinkStay = { field = pending.field, actorId = pending.actorId }
+                consoleLog("Planter claimed | farming " .. pending.field .. " until Token Link is collected")
+                return true
+            end
+            diagnosticLog("planter-claim-field", "Planter claim observed, but its field is unavailable", 5)
+        elseif now - pending.sentAt >= 12 then
+            planterClaimPending = nil
+            diagnosticLog("planter-claim-pending", "Planter claim not confirmed by owned planter data; will retry", 5)
+        else
+            return true
+        end
+    end
+    if not readable then
+        diagnosticLog("planter-records", "Owned planter data unavailable; waiting before any planter action", 5)
+        return false
+    end
     if planterPendingPlacement then
         for _, record in ipairs(owned) do
             local pos = planterRecordPosition(record)
@@ -6551,6 +6608,11 @@ function servicePlanters(humanoid, root)
         local claimByHours = observedHours >= (planterClaimHours or 24)
         local pos = planterRecordPosition(record)
         if (claimByPercent or claimByHours) and pos then
+            local claimField = planterRecordFieldName(record)
+            if not claimField then
+                diagnosticLog("planter-claim-field", "Owned planter field is unavailable; waiting before claim", 5)
+                return true
+            end
             if flatDist(root.Position, pos) > 10 then
                 travelMove(humanoid, root, pos, true)
                 consoleLog("Planter travel | going to owned mature planter")
@@ -6560,6 +6622,7 @@ function servicePlanters(humanoid, root)
                 local sent, reason = planterHarvestRemoteHook(record)
                 if sent then
                     planterActionAt = now + 8
+                    planterClaimPending = { actorId = tostring(record.ActorID), field = claimField, sentAt = now }
                     consoleLog("Planter claim requested | ActorID " .. tostring(record.ActorID))
                 else
                     planterActionAt = now + 5
@@ -6570,42 +6633,65 @@ function servicePlanters(humanoid, root)
         end
     end
     local assignments = buildPlanterNectarPlan()
-    if #owned >= 3 or #assignments == 0 then return false end
+    if #owned >= 3 or #assignments == 0 then
+        planterPlacementTrip = nil
+        return false
+    end
     local existing = {}
     for _, record in ipairs(owned) do
-        local pos = planterRecordPosition(record)
-        local field = pos and (function()
-            for _, zone in ipairs(flowerZones:GetChildren()) do if isInsideField(pos, zone) then return zone.Name end end
-        end)()
+        local field = planterRecordFieldName(record)
         existing[planterCanonicalName(record.Type) .. "|" .. tostring(field)] = true
     end
-    for _, assignment in ipairs(assignments) do
-        if not existing[assignment.planter .. "|" .. assignment.field] then
-            local zone = flowerZones:FindFirstChild(assignment.field)
-            local part = fieldPart(zone)
-            if not part then
-                diagnosticLog("planter-field", "Planter field missing: " .. assignment.field, 10)
-                return false
+    if planterPlacementTrip and existing[planterPlacementTrip.planter .. "|" .. planterPlacementTrip.field] then
+        planterPlacementTrip = nil
+    end
+    if not planterPlacementTrip then
+        for _, assignment in ipairs(assignments) do
+            if not existing[assignment.planter .. "|" .. assignment.field] then
+                planterPlacementTrip = { planter = assignment.planter, field = assignment.field, phase = "travel" }
+                break
             end
-            if flatDist(root.Position, part.Position) > 10 then
-                travelMove(humanoid, root, part.Position, true)
-                consoleLog("Planter travel | " .. assignment.field .. " for " .. assignment.nectar)
-                return true
-            end
-            if now >= planterActionAt then
-                local sent, reason = planterPlaceRemoteHook(assignment.planter, assignment.field)
-                if sent then
-                    planterPendingPlacement = { planter = assignment.planter, field = assignment.field, sentAt = now }
-                    consoleLog("Planter placement requested | " .. assignment.planter .. " in " .. assignment.field)
-                else
-                    planterActionAt = now + 5
-                    diagnosticLog("planter-place", "Placement request failed | " .. tostring(reason), 5)
-                end
-            end
-            return true
         end
     end
-    return false
+    local trip = planterPlacementTrip
+    if not trip then return false end
+    local zone = flowerZones:FindFirstChild(trip.field)
+    local center = zone and fieldAnchor(zone)
+    if not center then
+        planterPlacementTrip = nil
+        diagnosticLog("planter-field", "Planter field center unavailable: " .. trip.field, 10)
+        return false
+    end
+    if trip.phase ~= "travel" and (not isInsideField(root.Position, zone) or flatDist(root.Position, center) > 2.5) then
+        trip.phase = "travel"
+        trip.readyAt = nil
+    end
+    if trip.phase == "travel" then
+        travelMove(humanoid, root, center, true, function()
+            if planterPlacementTrip ~= trip or not autoPlanters then return end
+            trip.phase = "settle"
+            trip.readyAt = os.clock() + 0.5
+            humanoid:MoveTo(root.Position)
+        end)
+        consoleLog("Planter travel | " .. trip.field .. " center for " .. trip.planter)
+        return true
+    end
+    if now < (trip.readyAt or now) then
+        explainDecision("Planter arrival", "waiting 0.5 seconds at the field center")
+        return true
+    end
+    if now >= planterActionAt then
+        local sent, reason = planterPlaceRemoteHook(trip.planter, trip.field)
+        if sent then
+            planterPendingPlacement = { planter = trip.planter, field = trip.field, sentAt = now }
+            planterPlacementTrip = nil
+            consoleLog("Planter placement requested | " .. trip.planter .. " in " .. trip.field)
+        else
+            planterActionAt = now + 5
+            diagnosticLog("planter-place", "Placement request failed | " .. tostring(reason), 5)
+        end
+    end
+    return true
 end
 
 planterPlanReadout = PlantersTab:CreateParagraph({ Title = "Planned Assignments", Content = "Auto Planters is off" })
@@ -8820,6 +8906,15 @@ function onCollectibleEvent(action, data)
     elseif action == "Collect" or action == "Destroy" then
         local id = typeof(data) == "table" and (data.ID or data.Id or data.id) or nil
         if id ~= nil then
+            if action == "Collect" and planterLinkStay then
+                local record = fieldTokenLife[tostring(id)]
+                local field = flowerZones:FindFirstChild(planterLinkStay.field)
+                if record and record.name == "Token Link" and record.pos and field and isInsideField(record.pos, field) then
+                    consoleLog("Planter field complete | Token Link collected in " .. planterLinkStay.field)
+                    planterLinkStay = nil
+                    resetFieldReturn()
+                end
+            end
             forgetFieldToken(id)
         end
     end
@@ -9685,9 +9780,14 @@ function collectTokenLink(humanoid, root)
     if not target then
         return false
     end
-    if ai.tokenFlicked(target) or flatDist(target.Position, root.Position) < 1 then
+    if ai.tokenFlicked(target) then
         ai.forgetToken(target)
         return false
+    end
+    if flatDist(target.Position, root.Position) < 1 then
+        -- During a post-claim field stay, keep the Token Link task active until
+        -- its Collect packet arrives. Distance by itself is not confirmation.
+        return planterLinkStay ~= nil
     end
     steadyMove(humanoid, root, Vector3.new(target.Position.X, root.Position.Y, target.Position.Z), true)
     return true
@@ -10047,8 +10147,8 @@ end
 
 function nextPetalPoint(root, advance, force)
     local stems = fieldStems(root)
-    if petalRoute.field ~= selectedFieldName then
-        petalRoute = { points = nil, index = 1, finishedMembers = nil, field = selectedFieldName }
+    if petalRoute.field ~= activeFarmFieldName() then
+        petalRoute = { points = nil, index = 1, finishedMembers = nil, field = activeFarmFieldName() }
     end
     if #stems < 1 then
         local hadRoute = petalRoute.points ~= nil
@@ -10851,7 +10951,7 @@ function ai.capture()
             quality = root and "confirmed" or "unavailable"
         },
         field = {
-            name = selectedFieldName,
+            name = activeFarmFieldName(),
             quality = zone and "confirmed" or "unavailable"
         },
         pollen = {
@@ -10920,7 +11020,7 @@ function grabSmiley(humanoid, root)
     end
     local smiley = smileyTrip.id and dupedTokens[smileyTrip.id] or nil
     if smileyTrip.id then
-        if not smiley or smiley.name ~= "Smiley" or not dupedWanted(smiley) or smileyTrip.field ~= selectedFieldName then
+        if not smiley or smiley.name ~= "Smiley" or not dupedWanted(smiley) or smileyTrip.field ~= activeFarmFieldName() then
             clearSmileyTrip()
             return false
         end
@@ -10948,7 +11048,7 @@ function grabSmiley(humanoid, root)
         smiley = smiley or outside
         if not smiley then return false end
         smileyTrip.id = smiley.id
-        smileyTrip.field = selectedFieldName
+        smileyTrip.field = activeFarmFieldName()
         smileyTrip.arrivedAt = nil
     end
     local distance = flatDist(root.Position, smiley.pos)
@@ -11224,7 +11324,7 @@ function resetFieldReturn()
 end
 
 function serviceFieldReturn(humanoid, root, zone)
-    if returnFieldName and returnFieldName ~= selectedFieldName then
+    if returnFieldName and returnFieldName ~= activeFarmFieldName() then
         resetFieldReturn()
     end
     if not zone then
@@ -11236,7 +11336,7 @@ function serviceFieldReturn(humanoid, root, zone)
         local center = fieldAnchor()
         if not center then return false end
         returnFieldTarget = center
-        returnFieldName = selectedFieldName
+        returnFieldName = activeFarmFieldName()
         returnFieldPhase = "travel"
     end
     local goal = standGoal(humanoid, root, returnFieldTarget)
@@ -11246,7 +11346,7 @@ function serviceFieldReturn(humanoid, root, zone)
     if returnFieldPhase == "travel" then
         local fieldName = returnFieldName
         travelMove(humanoid, root, returnFieldTarget, true, function()
-            if returnFieldName ~= fieldName or selectedFieldName ~= fieldName then return end
+            if returnFieldName ~= fieldName or activeFarmFieldName() ~= fieldName then return end
             returnFieldPhase = "settle"
             returnFieldReadyAt = os.clock() + 0.5
             humanoid:MoveTo(root.Position)
@@ -11551,7 +11651,13 @@ function farmDecision(humanoid, root)
     if useCustomSpeed then
         humanoid.WalkSpeed = customSpeed
     end
-    if autoPlanters and servicePlanters(humanoid, root) then
+    if planterLinkStay and (not autoPlanters or not flowerZones:FindFirstChild(planterLinkStay.field)) then
+        planterLinkStay = nil
+        resetFieldReturn()
+    end
+    -- After a confirmed claim, keep farming its field until a Token Link Collect
+    -- packet for a token spawned in that field arrives. Do not start another planter trip.
+    if autoPlanters and not planterLinkStay and servicePlanters(humanoid, root) then
         releaseStandForPriority()
         resetFieldReturn()
         explainDecision("Planters", "visiting an owned mature planter or carrying out the highest-priority nectar assignment")
@@ -11571,6 +11677,10 @@ function farmDecision(humanoid, root)
     if zone and not isInsideField(root.Position, zone) then
         releaseStandForPriority()
         if serviceFieldReturn(humanoid, root, zone) then return end
+    end
+    if planterLinkStay and collectTokenLink(humanoid, root) then
+        explainDecision("Planter field", "collecting Token Link in " .. planterLinkStay.field)
+        return
     end
     if runFarmActions(humanoid, root) then
         return
