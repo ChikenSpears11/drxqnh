@@ -7015,18 +7015,10 @@ planterTimerReadout = PlantersTab:CreateParagraph({ Title = "Placed Planters", C
 
 QuestTab:CreateSection("Active Quests")
 questViewSection = QuestTab.currentSection
-questViewStatus = QuestTab:CreateParagraph({ Title = "Quest Status", Content = "Open this tab to load active quests" })
 questViewCards = {}
-questViewStatusText = nil
 questViewModule = nil
 questViewCache = nil
 questViewClock = nil
-
-function questViewSetStatus(message)
-    if questViewStatusText == message then return end
-    questViewStatusText = message
-    questViewStatus:Set(message)
-end
 
 function questViewNumber(value)
     value = tonumber(value)
@@ -7077,13 +7069,11 @@ function questViewUpdate()
     end
     if not questViewModule or not questViewCache then
         questViewClear()
-        questViewSetStatus("Quest data is unavailable from the client")
         return
     end
     local ok, stats = pcall(function() return questViewCache:Get() end)
     if not ok or type(stats) ~= "table" or type(stats.Quests) ~= "table" or type(stats.Quests.Active) ~= "table" then
         questViewClear()
-        questViewSetStatus("Waiting for active quest data")
         return
     end
 
@@ -7124,8 +7114,6 @@ function questViewUpdate()
     for name in pairs(questViewCards) do
         if not seen[name] then questViewRemove(name) end
     end
-    questViewSetStatus(#active == 0 and "No active quests" or tostring(#active) .. " active quests")
-
     for index, entry in ipairs(active) do
         local name = entry.record.Name
         local definition = entry.definition
@@ -7176,7 +7164,7 @@ function questViewUpdate()
         end
         card.title = title
         card.content = content
-        card.widget.Holder.LayoutOrder = index + 1
+        card.widget.Holder.LayoutOrder = index
     end
 end
 
@@ -7184,7 +7172,7 @@ task.spawn(function()
     while tokenHubAlive do
         if QuestTab.scroll.Visible then
             local ok = pcall(questViewUpdate)
-            if not ok then questViewSetStatus("Quest display is temporarily unavailable") end
+            if not ok then questViewClear() end
         end
         task.wait(1)
     end
