@@ -244,7 +244,7 @@ tokenWeights = {
     ["Melody"] = 5000,
     ["Baby Love"] = 5000,
     ["Token Link"] = 5000,
-    ["Mark Surge"] = 200,
+    ["Mark Surge"] = 5000,
     ["Triangulate"] = 200,
     ["Mother Bear Token"] = 200,
 
@@ -8328,7 +8328,7 @@ FarmTab:CreateToggle({
 farmPriority = {}
 
 function buildPriorityTab()
-    PrioritiesTab:CreateSection("Action Priority")
+    PrioritiesTab:CreateSection("Dynamic Priorities")
     PrioritiesTab:CreateToggle({
         Name = "Enable Action Priority",
         CurrentValue = false,
@@ -8350,7 +8350,6 @@ function buildPriorityTab()
             end
         })
     end
-    PrioritiesTab:CreateSection("Token Link")
     PrioritiesTab:CreateToggle({
         Name = "Prioritise Token Link",
         CurrentValue = false,
@@ -8370,7 +8369,6 @@ function buildPriorityTab()
             requiredFieldTokens = Value
         end
     })
-    PrioritiesTab:CreateSection("Conversion")
     PrioritiesTab:CreateSlider({
         Name = "Looking For Conversion",
         Range = { 0, 100 },
@@ -8382,7 +8380,6 @@ function buildPriorityTab()
             conversionLookPercent = Value
         end
     })
-    PrioritiesTab:CreateSection("Mark Rules")
     PrioritiesTab:CreateToggle({
         Name = "Emergency Marks",
         CurrentValue = false,
@@ -8433,18 +8430,14 @@ function buildPriorityTab()
     })
 
     local groups = {
-        { "Equal", { "Red Boost", "Focus", "Inspire", "Token Link", "Flame", "Baby Love", "Honey Mark", "Pollen Mark", "Inferno", "Science Bear Morph", "Black Bear Morph", "Brown Bear Morph", "Panda Bear Morph", "Polar Bear Morph", "Mother Bear Token" } },
-        { "High", { "Target Practice", "Melody" } },
-        { "Medium", { "Mark Surge", "Triangulate" } },
-        { "Low", { "Buzz Bomb Plus", "Buzz Bomb", "Tabby Scratch", "Beamstorm", "White Boost", "Haste" } },
-        { "Items", { "Honey Drop", "Gumdrops", "Treat", "Coconut", "Glue", "Enzymes", "Glitter", "Bitterberry", "Whirligig", "Micro Converter", "Field Dice", "Loaded Dice", "Smooth Dice", "Red Balloon", "Honeysuckle", "Bloom Shaker", "Cloud Vial", "Ant Pass", "Robo Pass", "Broken Drive", "Snowflake", "Smiley", "Strawberry", "Pineapple", "Blueberry", "Sunflower Seed", "Gingerbread Bear", "Ticket", "Moon Charm", "Jellybeans", "White Jellybean", "Diamond Egg", "Gold Egg", "Star Jelly", "Royal Jelly", "Sticker: Elliptical Leaf", "Sticker: Unidentified Variant" } },
-        { "Bottom", { "Blue Boost", "Blue Sync", "Cobalt Pulse", "Frog" } }
+        { "Ability Tokens", { "Red Boost", "Focus", "Inspire", "Token Link", "Flame", "Baby Love", "Honey Mark", "Pollen Mark", "Inferno", "Science Bear Morph", "Black Bear Morph", "Brown Bear Morph", "Panda Bear Morph", "Polar Bear Morph", "Mother Bear Token", "Target Practice", "Melody", "Mark Surge", "Triangulate", "Buzz Bomb Plus", "Buzz Bomb", "Tabby Scratch", "Beamstorm", "White Boost", "Haste", "Blue Boost", "Blue Sync", "Cobalt Pulse", "Frog" } },
+        { "Loot Tokens", { "Honey Drop", "Gumdrops", "Treat", "Coconut", "Glue", "Enzymes", "Glitter", "Bitterberry", "Whirligig", "Micro Converter", "Field Dice", "Loaded Dice", "Smooth Dice", "Red Balloon", "Honeysuckle", "Bloom Shaker", "Cloud Vial", "Ant Pass", "Robo Pass", "Broken Drive", "Snowflake", "Smiley", "Strawberry", "Pineapple", "Blueberry", "Sunflower Seed", "Gingerbread Bear", "Ticket", "Moon Charm", "Jellybeans", "White Jellybean", "Diamond Egg", "Gold Egg", "Star Jelly", "Royal Jelly", "Sticker: Elliptical Leaf", "Sticker: Unidentified Variant" } }
     }
     for _, group in ipairs(groups) do
         PrioritiesTab:CreateSection(group[1])
         for _, tokenName in ipairs(group[2]) do
             local startWeight = tokenWeights[tokenName] or 15
-            if group[1] == "Equal" then
+            if equalFarmTokens[tokenName] then
                 startWeight = 5000
                 tokenWeights[tokenName] = 5000
             end
@@ -8458,9 +8451,10 @@ function buildPriorityTab()
                     tokenWeights[tokenName] = Value
                 end
             })
-            if group[1] == "Equal" then
+            if equalFarmTokens[tokenName] then
                 equalPrioritySliders[tokenName] = slider
             end
+            if tokenName == "Mark Surge" then markSurgePrioritySlider = slider end
         end
     end
 end
@@ -8469,6 +8463,10 @@ equalPrioritySliders = {}
 buildPriorityTab()
 
 DRXQNHUI:LoadConfiguration()
+-- Migrate the old default without replacing a custom Mark Surge priority.
+if markSurgePrioritySlider and (tonumber(DRXQNHUI.flagValues.PrioMarkSurge) or 200) == 200 then
+    markSurgePrioritySlider:Set(5000)
+end
 stopEverything = false
 for tokenName in pairs(equalFarmTokens) do
     tokenWeights[tokenName] = 5000
