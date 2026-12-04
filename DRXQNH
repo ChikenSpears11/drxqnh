@@ -6228,10 +6228,29 @@ PlantersTab:CreateDropdown({
     end
 })
 
+PlantersTab:CreateSlider({
+    Name = "Claim at percent",
+    Range = { 1, 100 },
+    Increment = 1,
+    Suffix = "%",
+    CurrentValue = 20,
+    Flag = "PlanterClaimPercent",
+    Callback = function(Value) planterClaimPercent = Value end
+})
+PlantersTab:CreateSlider({
+    Name = "Claim after hours",
+    Range = { 1, 24 },
+    Increment = 1,
+    Suffix = " hrs",
+    CurrentValue = 24,
+    Flag = "PlanterClaimHours",
+    Callback = function(Value) planterClaimHours = Value end
+})
+
+PlantersTab:CreateSection("Nectar")
 for _, nectarName in ipairs({ "Invigorating", "Refreshing", "Motivating", "Satisfying", "Comforting" }) do
     local name = nectarName
     local plan = nectarPlan[name]
-    PlantersTab:CreateSection(name .. " Nectar")
     PlantersTab:CreateToggle({
         Name = "Farm " .. name,
         CurrentValue = true,
@@ -6264,13 +6283,6 @@ for _, nectarName in ipairs({ "Invigorating", "Refreshing", "Motivating", "Satis
     })
 end
 
-PlantersTab:CreateSection("Your Planters")
-
-planterReadout = PlantersTab:CreateParagraph({
-    Title = "Planters",
-    Content = "Looking for your planters"
-})
-
 function planterPartPos(inst)
     if not inst then
         return nil
@@ -6288,65 +6300,6 @@ function planterPartPos(inst)
     end
     local part = inst:FindFirstChildWhichIsA("BasePart", true)
     return part and part.Position
-end
-
-function planterLines()
-    local folder = workspace:FindFirstChild("Planters")
-    if not folder then
-        return "No planters found"
-    end
-    local meshes = {}
-    local bulbs = {}
-    for _, child in ipairs(folder:GetChildren()) do
-        local guiAttach = child:FindFirstChild("Gui Attach")
-        if guiAttach then
-            local gui = guiAttach:FindFirstChild("Planter Gui")
-            local bar = gui and gui:FindFirstChild("Bar")
-            local label = bar and bar:FindFirstChild("TextLabel")
-            table.insert(bulbs, {
-                pos = planterPartPos(child),
-                text = label and label.Text or ""
-            })
-        elseif child:IsA("Model") then
-            local meshPos = nil
-            for _, part in ipairs(child:GetChildren()) do
-                if part:IsA("BasePart") and string.find(part.Name, "Meshes/", 1, true) then
-                    meshPos = part.Position
-                    break
-                end
-            end
-            if meshPos then
-                table.insert(meshes, { name = child.Name, pos = meshPos })
-            end
-        end
-    end
-    if #bulbs == 0 then
-        return "No planters found"
-    end
-    local lines = {}
-    for _, bulb in ipairs(bulbs) do
-        local nearestName, nearestDist = nil, math.huge
-        if bulb.pos then
-            for _, mesh in ipairs(meshes) do
-                local gap = (Vector3.new(bulb.pos.X - mesh.pos.X, 0, bulb.pos.Z - mesh.pos.Z)).Magnitude
-                if gap < nearestDist then
-                    nearestDist = gap
-                    nearestName = mesh.name
-                end
-            end
-        end
-        local percent = string.match(bulb.text, "%(([%d%.]+)%%%)")
-        local name = nearestName or string.match(bulb.text, "^(.-)%s*%(") or "Planter"
-        if percent then
-            table.insert(lines, name .. "  " .. percent .. "%")
-        elseif bulb.text ~= "" then
-            table.insert(lines, bulb.text)
-        else
-            table.insert(lines, name)
-        end
-    end
-    table.sort(lines)
-    return table.concat(lines, "\n")
 end
 
 function readLocalPlanterRecords()
@@ -6411,7 +6364,7 @@ function planterTimerLines()
                 growth = math.floor(growth * 10) / 10
                 growthText = string.format("%.1f%% grown", growth)
             end
-            table.insert(lines, string.format("%s | %s | %s | Owned", tostring(planter.Type or "Planter"), fieldName, growthText))
+            table.insert(lines, string.format("%s | %s | %s", tostring(planter.Type or "Planter"), fieldName, growthText))
     end
     table.sort(lines)
     return #lines > 0 and table.concat(lines, "\n") or "No placed planters detected"
@@ -6654,27 +6607,8 @@ function servicePlanters(humanoid, root)
     return false
 end
 
-PlantersTab:CreateSection("Nectar Plan Preview")
 planterPlanReadout = PlantersTab:CreateParagraph({ Title = "Planned Assignments", Content = "Auto Planters is off" })
 PlantersTab:CreateSection("Planter Timers")
-PlantersTab:CreateSlider({
-    Name = "Claim at percent",
-    Range = { 1, 100 },
-    Increment = 1,
-    Suffix = "%",
-    CurrentValue = 20,
-    Flag = "PlanterClaimPercent",
-    Callback = function(Value) planterClaimPercent = Value end
-})
-PlantersTab:CreateSlider({
-    Name = "Claim after hours",
-    Range = { 1, 24 },
-    Increment = 1,
-    Suffix = " hrs",
-    CurrentValue = 24,
-    Flag = "PlanterClaimHours",
-    Callback = function(Value) planterClaimHours = Value end
-})
 planterTimerReadout = PlantersTab:CreateParagraph({ Title = "Placed Planters", Content = "Looking for planters" })
 
 QuestTab:CreateSection("Bears")
@@ -11764,7 +11698,6 @@ tokenHubConnect(RunService.Heartbeat, function(delta)
             { stickerCooldownReadout, "Sticker Stack Cooldown", function()
                 return toyCooldownLines(false)
             end },
-            { planterReadout, "Planters", planterLines },
             { planterPlanReadout, "Nectar Plan", planterPlanLines },
             { planterTimerReadout, "Planter Timers", planterTimerLines },
             { consoleReadout, "Console", consoleBody },
