@@ -6501,7 +6501,7 @@ function planterPlanLines()
     if #assignments == 0 then
         return anyNectarActive and "All enabled nectars meet their minimum-hour targets" or "No enabled nectar targets or no compatible allowed planters/fields"
     end
-    local lines = { "Plan only (placement remote not configured):" }
+    local lines = { "Planned planter placements:" }
     for _, item in ipairs(assignments) do
         local remaining = item.hoursLeft and string.format("%.1fh left", item.hoursLeft) or "no active buff"
         table.insert(lines, string.format("P%d: %s -> %s -> %s (%s)", item.priority, item.nectar, item.planter, item.field, remaining))
@@ -6592,8 +6592,7 @@ function servicePlanters(humanoid, root)
         end
         if now - planterPendingPlacement.sentAt < 12 then
             consoleLog("Planter placement pending | waiting for owned planter data")
-            -- The placement request is already sent; farming can continue while it is verified.
-            return false
+            return true
         end
         planterPendingPlacement = nil
     end
@@ -11577,30 +11576,6 @@ function farmDecision(humanoid, root)
         continueConvert(humanoid, root)
         return
     end
-    -- Once a field return starts, crossing the zone boundary does not end it.
-    -- Finish the center tween, settle, and handle the sprinkler before tasks.
-    if returnFieldTarget then
-        releaseStandForPriority()
-        if serviceFieldReturn(humanoid, root, getSelectedZone()) then return end
-    end
-    local campReady = campXflame and scorchIsUp() and (xflameCount() or 0) >= 25
-    if campReady and not isInsideField(root.Position, getSelectedZone()) then
-        local campZone = getSelectedZone()
-        if campZone then
-            releaseStandForPriority()
-            if serviceFieldReturn(humanoid, root, campZone) then
-                explainDecision("X-Flame camp", "returning to the field center before activating X-Flame")
-                return
-            end
-        end
-    end
-    if xflameCamp or campReady then
-        if updateScorchAndXflame(humanoid, root) then
-            releaseStandForPriority()
-            explainDecision("X-Flame camp", "holding the activated X-Flame until the camp timer or Scorch cutoff")
-            return
-        end
-    end
     if smileyTrip.id then
         if grabSmiley(humanoid, root) then
             explainDecision("Smiley", "finishing the locked Smiley trip before selecting another task")
@@ -11663,6 +11638,31 @@ function farmDecision(humanoid, root)
         explainDecision("Planters", "visiting an owned mature planter or carrying out the highest-priority nectar assignment")
         faceTowardFlame(humanoid, root)
         return
+    end
+    -- An eligible planter task outranks returning to the selected farm field.
+    -- When no planter task is due, finish any return tween, the center settle,
+    -- and the optional sprinkler before normal field farming.
+    if returnFieldTarget then
+        releaseStandForPriority()
+        if serviceFieldReturn(humanoid, root, getSelectedZone()) then return end
+    end
+    local campReady = campXflame and scorchIsUp() and (xflameCount() or 0) >= 25
+    if campReady and not isInsideField(root.Position, getSelectedZone()) then
+        local campZone = getSelectedZone()
+        if campZone then
+            releaseStandForPriority()
+            if serviceFieldReturn(humanoid, root, campZone) then
+                explainDecision("X-Flame camp", "returning to the field center before activating X-Flame")
+                return
+            end
+        end
+    end
+    if xflameCamp or campReady then
+        if updateScorchAndXflame(humanoid, root) then
+            releaseStandForPriority()
+            explainDecision("X-Flame camp", "holding the activated X-Flame until the camp timer or Scorch cutoff")
+            return
+        end
     end
     if updateScorchAndXflame(humanoid, root) then
         releaseStandForPriority()
