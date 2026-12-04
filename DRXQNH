@@ -907,9 +907,13 @@ function scanBuffs()
             end
         end
     end
-    for name, previous in pairs(activeByName) do
-        if not bestByName[name] and previous and previous.missingAt and now - previous.missingAt <= 1 then
-            bestByName[name] = previous
+    -- A brief tile rebuild can reuse the last reading, but a missing ScreenGui
+    -- cannot prove any buff is still active. Clear it from decisions immediately.
+    if screen then
+        for name, previous in pairs(activeByName) do
+            if not bestByName[name] and previous and previous.missingAt and now - previous.missingAt <= 1 then
+                bestByName[name] = previous
+            end
         end
     end
     activeByName = bestByName
@@ -999,7 +1003,7 @@ end
 
 function activeFarmFieldName()
     if boostMode then return selectedFieldName end
-    return planterLinkStay and planterLinkStay.field or selectedFieldName
+    return planterLinkStay and planterLinkStay.field or (questAuto and questFieldName) or selectedFieldName
 end
 
 function clampInsideField(pos)
@@ -2861,13 +2865,13 @@ walkCommandHumanoid = nil
 walkCommandAt = 0
 walkCommandPreciseTarget = nil
 
-function walkMove(humanoid, root, pos)
+function walkMove(humanoid, root, pos, alreadyGuarded)
     if boostMode then
         local field = selectedFieldName and flowerZones:FindFirstChild(selectedFieldName)
         if not field or not pos or not isInsideField(pos, field) then return end
     end
     local guarded = pos
-    if typeof(preciseMoveSafe) == "function" then
+    if not alreadyGuarded and typeof(preciseMoveSafe) == "function" then
         guarded = preciseMoveSafe(root, pos)
     end
     if guarded == nil then
@@ -3160,7 +3164,9 @@ function travelMove(humanoid, root, pos, forceTween, onArrive)
         if not field or not isInsideField(guarded, field) then return end
     end
     if flatDist(Vector3.new(guarded.X, root.Position.Y, guarded.Z), Vector3.new(pos.X, root.Position.Y, pos.Z)) > 2 then
-        walkMove(humanoid, root, guarded)
+        -- travelMove already checked this waypoint. Replanning it in walkMove
+        -- doubles the route work and can choose a different first step.
+        walkMove(humanoid, root, guarded, true)
         return
     end
     pos = guarded
@@ -3866,19 +3872,25 @@ function preciseDetour(start, goal, hazards, radius)
     end
     start = flat(start)
     goal = flat(goal)
+    local zone = getSelectedZone()
+    local crossesFieldEdge = zone and (not isInsideField(start, zone) or not isInsideField(goal, zone))
+    local function segmentOk(a, b)
+        -- Hive, NPC and return-to-field trips may cross the field edge.
+        -- The crosshair circles remain forbidden along every such segment.
+        if crossesFieldEdge then return not preciseCrossesDisk(a, b, hazards, radius) end
+        return preciseSegmentOk(a, b, hazards, radius)
+    end
     for _, hazard in ipairs(hazards) do
         if flatDist(goal, hazard) < radius then
             return nil
         end
     end
     if not preciseCrossesDisk(start, goal, hazards, radius) then
-        local zone = getSelectedZone()
-        if not zone or not isInsideField(start, zone) or not isInsideField(goal, zone) or preciseSegmentInside(start, goal) then
+        if crossesFieldEdge or not zone or preciseSegmentInside(start, goal) then
             return { goal }
         end
     end
     local nodes = {}
-    local zone = getSelectedZone()
     for _, hazard in ipairs(hazards) do
         local away = Vector3.new(start.X - hazard.X, 0, start.Z - hazard.Z)
         if away.Magnitude < 0.05 then
@@ -3899,7 +3911,7 @@ function preciseDetour(start, goal, hazards, radius)
     while #queue > 0 and guard < 80 do
         guard += 1
         local item = table.remove(queue, 1)
-        if #item.path < 3 and preciseSegmentOk(item.pos, goal, hazards, radius) then
+        if #item.path < 3 and segmentOk(item.pos, goal) then
             local route = { }
             for _, point in ipairs(item.path) do
                 table.insert(route, point)
@@ -3908,7 +3920,7 @@ function preciseDetour(start, goal, hazards, radius)
             local previous = start
             local accepted = true
             for _, point in ipairs(route) do
-                if not preciseSegmentOk(previous, point, hazards, radius) then
+                if not segmentOk(previous, point) then
                     accepted = false
                     break
                 end
@@ -3921,7 +3933,7 @@ function preciseDetour(start, goal, hazards, radius)
         if #item.path < 3 then
             for _, node in ipairs(nodes) do
                 local key = math.floor(node.X + 0.5) .. ":" .. math.floor(node.Z + 0.5)
-                if not seen[key] and preciseSegmentOk(item.pos, node, hazards, radius) then
+                if not seen[key] and segmentOk(item.pos, node) then
                     seen[key] = true
                     local path = {}
                     for _, point in ipairs(item.path) do
@@ -4704,18 +4716,8 @@ task.spawn(function()
     if not remote:IsA("RemoteEvent") then
         return
     end
-    if typeof(getconnections) == "function" and typeof(hookfunction) == "function" then
-        for _, connection in getconnections(remote.OnClientEvent) do
-            local callback = connection.Function
-            if typeof(callback) == "function" then
-                local old
-                old = hookfunction(callback, function(...)
-                    pcall(noteStationEvent, ...)
-                    return old(...)
-                end)
-            end
-        end
-    end
+    -- The direct connection sees the same packet and is disconnected on reload.
+    -- Hooking existing listeners here stacked permanent wrappers each run.
     tokenHubConnect(remote.OnClientEvent, function(...)
         pcall(noteStationEvent, ...)
     end)
@@ -7210,18 +7212,430 @@ task.spawn(function()
     end
 end)
 
-QuestTab:CreateSection("Bears")
+questAuto = false
+questSettings = {
+    blueField = "Pine Tree Forest", redField = "Pepper Patch", whiteField = "Spider Field",
+    gooMethod = "Passive", farmPollen = true, farmGoo = false,
+    farmMobs = true, farmAnts = true, farmRageTokens = true,
+    farmPuffshrooms = true, farmBlooms = true, doDupedTokens = true,
+    doWindShrine = true, doMemoryMatch = true, shareJellyBeans = true,
+    craftItems = true, useToys = true, useTools = true, plantPlanters = true,
+    feedBees = true
+}
+questMainEnabled = {
+    ["Black Bear"] = false, ["Mother Bear"] = false, ["Panda Bear"] = true,
+    ["Science Bear"] = true, ["Dapper Bear"] = true, ["Onett"] = true,
+    ["Spirit Bear"] = true
+}
+questRepeatEnabled = {
+    ["Black Bear"] = false, ["Brown Bear"] = false, ["Bucko Bee"] = false,
+    ["Riley Bee"] = false, ["Honey Bee"] = false, ["Polar Bear"] = true
+}
+questAllowedPlanters = { "Heat-Treated Planter", "Hydroponic Planter", "Petal Planter" }
 
--- Paused. Polar Bear position: workspace.NPCs["Polar Bear"].Circle
--- Talk prompt: PlayerGui.ScreenGui.ActivateButton.TextBox text is "Talk to Polar Bear"
+function questAddSettingToggle(label, key)
+    QuestTab:CreateToggle({
+        Name = label, CurrentValue = questSettings[key], Flag = "Quest" .. key,
+        Callback = function(value) questSettings[key] = value end
+    })
+end
+
+function buildQuestControls()
+QuestTab:CreateSection("Quest Settings")
 QuestTab:CreateToggle({
-    Name = "Auto Polar Bear",
-    CurrentValue = false,
-    Flag = "AutoPolarBear",
-    Callback = function(Value)
-        autoPolarBear = Value
-    end
+    Name = "Auto Quest", CurrentValue = false, Flag = "AutoQuest",
+    Callback = function(value) questAuto = value end
 })
+QuestTab:CreateParagraph({
+    Title = "Quest Automation Coverage",
+    Content = "Auto Quest starts and turns in eligible quests, and targets general pollen or goo fields. Special tasks such as mobs, Ant Challenge, shrine, memory match, crafting and feeding are not automated yet. Their settings are saved preferences."
+})
+QuestTab:CreateDropdown({
+    Name = "Best Blue Field", Options = { "Pine Tree Forest", "Bamboo Field", "Blue Flower Field", "Stump Field" },
+    CurrentOption = { questSettings.blueField }, Flag = "QuestBestBlueField",
+    Callback = function(value) questSettings.blueField = readDropdownOption(value) end
+})
+QuestTab:CreateDropdown({
+    Name = "Best Red Field", Options = { "Pepper Patch", "Rose Field", "Strawberry Field", "Mushroom Field" },
+    CurrentOption = { questSettings.redField }, Flag = "QuestBestRedField",
+    Callback = function(value) questSettings.redField = readDropdownOption(value) end
+})
+QuestTab:CreateDropdown({
+    Name = "Best White Field", Options = { "Spider Field", "Coconut Field", "Pumpkin Patch", "Pineapple Patch", "Dandelion Field" },
+    CurrentOption = { questSettings.whiteField }, Flag = "QuestBestWhiteField",
+    Callback = function(value) questSettings.whiteField = readDropdownOption(value) end
+})
+QuestTab:CreateDropdown({
+    Name = "Goo Method", Options = { "Passive", "Gumdrops", "Gummy Bee" },
+    CurrentOption = { questSettings.gooMethod }, Flag = "QuestGooMethod",
+    Callback = function(value) questSettings.gooMethod = readDropdownOption(value) end
+})
+for _, setting in ipairs({
+    { "Farm Pollen", "farmPollen" }, { "Farm Goo", "farmGoo" },
+    { "Farm Mobs", "farmMobs" }, { "Farm Ants", "farmAnts" },
+    { "Farm Rage Tokens", "farmRageTokens" }, { "Farm Puffshrooms", "farmPuffshrooms" },
+    { "Farm Blooms", "farmBlooms" }, { "Do Duped Tokens", "doDupedTokens" },
+    { "Do Wind Shrine", "doWindShrine" }, { "Do Memory Match", "doMemoryMatch" },
+    { "Share Jelly Beans", "shareJellyBeans" }, { "Craft Items", "craftItems" },
+    { "Use Toys", "useToys" }, { "Use Tools", "useTools" },
+    { "Plant Planters", "plantPlanters" }
+}) do
+    questAddSettingToggle(setting[1], setting[2])
+end
+QuestTab:CreateDropdown({
+    Name = "Allowed Planters",
+    Options = { "Heat-Treated Planter", "Hydroponic Planter", "Petal Planter" },
+    CurrentOption = questAllowedPlanters, MultipleOptions = true, Flag = "QuestAllowedPlanters",
+    Callback = function(value) questAllowedPlanters = value end
+})
+
+QuestTab:CreateSection("Feed Settings")
+questAddSettingToggle("Feed Bees", "feedBees")
+
+QuestTab:CreateSection("Main Quest Toggles")
+for _, giver in ipairs({ "Black Bear", "Mother Bear", "Panda Bear", "Science Bear", "Dapper Bear", "Onett", "Spirit Bear" }) do
+    QuestTab:CreateToggle({
+        Name = "Auto " .. giver, CurrentValue = questMainEnabled[giver],
+        Flag = "QuestMain" .. string.gsub(giver, "%W", ""),
+        Callback = function(value) questMainEnabled[giver] = value end
+    })
+end
+
+QuestTab:CreateSection("Repeatable Quest Toggles")
+for _, giver in ipairs({ "Black Bear", "Brown Bear", "Bucko Bee", "Riley Bee", "Honey Bee", "Polar Bear" }) do
+    QuestTab:CreateToggle({
+        Name = "Auto " .. giver, CurrentValue = questRepeatEnabled[giver],
+        Flag = giver == "Polar Bear" and "AutoPolarBear" or "QuestRepeat" .. string.gsub(giver, "%W", ""),
+        Callback = function(value)
+            questRepeatEnabled[giver] = value
+            if giver == "Polar Bear" then autoPolarBear = value end
+        end
+    })
+end
+end
+buildQuestControls()
+
+questNPCsModule = nil
+questNPCPending = nil
+questNPCActionAt = 0
+questNPCNextScanAt = 0
+questNPCTarget = nil
+questNPCTravel = nil
+questNPCBlockedUntil = {}
+questFieldName = nil
+questTaskScanAt = 0
+questTaskLock = nil
+questGiverOrder = {
+    "Black Bear", "Mother Bear", "Panda Bear", "Science Bear", "Dapper Bear",
+    "Onett", "Spirit Bear", "Brown Bear", "Bucko Bee", "Riley Bee",
+    "Honey Bee", "Polar Bear"
+}
+
+function questModulesReady()
+    local storage = game:GetService("ReplicatedStorage")
+    if not questViewClock then
+        local source = storage:FindFirstChild("OsTime")
+        if source then
+            local ok, clock = pcall(require, source)
+            if ok and type(clock) == "function" then questViewClock = clock end
+        end
+    end
+    if not questViewModule then
+        local source = storage:FindFirstChild("Quests")
+        if source then
+            local ok, module = pcall(require, source)
+            if ok and type(module) == "table" then questViewModule = module end
+        end
+    end
+    if not questViewCache then
+        local source = storage:FindFirstChild("ClientStatCache")
+        if source then
+            local ok, module = pcall(require, source)
+            if ok and type(module) == "table" then questViewCache = module end
+        end
+    end
+    if not questNPCsModule then
+        local source = storage:FindFirstChild("NPCs")
+        if source then
+            local ok, module = pcall(require, source)
+            if ok and type(module) == "table" then questNPCsModule = module end
+        end
+    end
+    return questViewModule and questViewCache and questNPCsModule
+end
+
+function questActionForEvent(giver, index, phase, event, stats)
+    if type(event) ~= "table" or (phase ~= "Start" and phase ~= "Finish") then return nil end
+    if event.Type == "Single Quest" and questMainEnabled[giver] then
+        local definition = questViewModule:Get(event.Quest)
+        if not definition or definition.Hidden then return nil end
+        if definition.Expiration then
+            if not questViewClock then return nil end
+            local clockOk, currentTime = pcall(questViewClock)
+            if not clockOk or type(currentTime) ~= "number" or currentTime >= definition.Expiration then return nil end
+        end
+        if phase == "Finish" and not questViewModule:CanComplete(event.Quest, stats) then return nil end
+        if phase == "Start" and (questViewModule:GetActiveData(event.Quest, stats)
+            or not questViewModule:CheckRequirements(event.Quest, stats)) then return nil end
+        return { giver = giver, index = index, phase = phase, type = "main", quest = event.Quest }
+    end
+    if event.Type == "Repeat Quest" and questRepeatEnabled[giver] then
+        local pool = event.QuestPool
+        local activeName, state = questViewModule:GetPoolState(pool, stats)
+        if phase == "Finish" and (state ~= "Ongoing" or not activeName
+            or not questViewModule:CanComplete(activeName, stats)) then return nil end
+        if phase == "Start" and state ~= "New" then return nil end
+        return { giver = giver, index = index, phase = phase, type = "repeat", pool = pool, quest = activeName }
+    end
+    return nil
+end
+
+function questFindNPCAction(stats)
+    local starts = {}
+    for _, giver in ipairs(questGiverOrder) do
+        if (questMainEnabled[giver] or questRepeatEnabled[giver])
+            and os.clock() >= (questNPCBlockedUntil[giver] or 0) then
+            local npc = questNPCsModule.Get(giver)
+            if npc and type(npc.Events) == "table" then
+                local ok, index, phase = pcall(questNPCsModule.GetNextEventPhase, giver, stats)
+                if ok then
+                    local action = questActionForEvent(giver, index, phase, npc.Events[index], stats)
+                    if action then
+                        if action.phase == "Finish" then return action end
+                        table.insert(starts, action)
+                    end
+                end
+                if questMainEnabled[giver] and phase ~= "Finish" then
+                    local overrideOk, override, overridePhase = pcall(questNPCsModule.ResolveOverrideEvent, giver)
+                    if overrideOk and override then
+                        local action = questActionForEvent(giver, index, overridePhase, override, stats)
+                        if action then
+                            action.override = true
+                            if action.phase == "Finish" then return action end
+                            table.insert(starts, action)
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return starts[1]
+end
+
+function questNPCResultObserved(action, stats)
+    if action.type == "main" then
+        local active = questViewModule:GetActiveData(action.quest, stats)
+        return action.phase == "Start" and active ~= nil or action.phase == "Finish" and active == nil
+    end
+    local active = questViewModule:GetActiveRepeatable(action.pool, stats)
+    return action.phase == "Start" and active ~= nil or action.phase == "Finish" and active == nil
+end
+
+function serviceQuestNPC(humanoid, root)
+    if not questAuto or boostMode then
+        questNPCTarget = nil
+        questNPCTravel = nil
+        questNPCPending = nil
+        return false
+    end
+    if not questModulesReady() then
+        diagnosticLog("quest-modules", "Quest automation waiting | NPC, quest, or stat module unavailable", 10)
+        return false
+    end
+    -- Do not pull the character off a precise task already in progress.
+    -- Once an NPC trip starts, keep that trip locked until it resolves or stalls.
+    if not questNPCTarget and not questNPCPending and preciseFarm
+        and (preciseFarm.taskGoal or preciseFarm.standTarget) then return false end
+    local statsOk, stats = pcall(function() return questViewCache:Get() end)
+    if not statsOk or type(stats) ~= "table" or type(stats.Quests) ~= "table" then return false end
+    local now = os.clock()
+    if questNPCPending then
+        if questNPCResultObserved(questNPCPending, stats) then
+            consoleLog("Quest " .. questNPCPending.phase .. " confirmed | " .. questNPCPending.giver)
+            questNPCPending = nil
+            questNPCNextScanAt = 0
+            questNPCTarget = nil
+            questNPCTravel = nil
+            questNPCActionAt = now + 0.5
+        elseif now - questNPCPending.sentAt < 6 then
+            return true
+        else
+            diagnosticLog("quest-npc-timeout", "Quest request not confirmed | " .. questNPCPending.giver, 5)
+            questNPCPending = nil
+            questNPCTarget = nil
+            questNPCTravel = nil
+            questNPCActionAt = now + 4
+        end
+    end
+    if now < questNPCActionAt then return false end
+    if not questNPCTarget and now >= questNPCNextScanAt then
+        local ok, action = pcall(questFindNPCAction, stats)
+        if not ok then diagnosticLog("quest-scan", "Quest scan failed | " .. tostring(action), 10) end
+        questNPCTarget = ok and action or nil
+        questNPCNextScanAt = now + 1
+    end
+    local action = questNPCTarget
+    if not action then return false end
+    local models = workspace:FindFirstChild("NPCs")
+    local model = models and models:FindFirstChild(action.giver)
+    local targetPart = model and (model:FindFirstChild("Circle") or model:FindFirstChild("Platform"))
+    local targetPos = planterPartPos(targetPart or model)
+    if not targetPos then
+        diagnosticLog("quest-npc-position", "NPC location unavailable | " .. action.giver, 5)
+        questNPCTarget = nil
+        questNPCTravel = nil
+        questNPCActionAt = now + 5
+        return false
+    end
+    local distance = flatDist(root.Position, targetPos)
+    if distance > 8 then
+        if not questNPCTravel or questNPCTravel.giver ~= action.giver then
+            questNPCTravel = { giver = action.giver, distance = distance, progressAt = now }
+        elseif distance < questNPCTravel.distance - 2 then
+            questNPCTravel.distance = distance
+            questNPCTravel.progressAt = now
+        elseif now - questNPCTravel.progressAt > 8 then
+            diagnosticLog("quest-npc-stuck", "Quest trip paused | no progress toward " .. action.giver, 2)
+            questNPCBlockedUntil[action.giver] = now + 15
+            questNPCTarget = nil
+            questNPCTravel = nil
+            return false
+        end
+        travelMove(humanoid, root, targetPos, true)
+        explainDecision("Quest", "travelling to " .. action.giver .. " for " .. action.phase)
+        return true
+    end
+    questNPCTravel = nil
+    local resolved, index, phase = pcall(questNPCsModule.ResolveEventPhase, action.giver)
+    if not resolved then
+        questNPCTarget = nil
+        questNPCActionAt = now + 2
+        return false
+    end
+    if not action.override and (index ~= action.index or phase ~= action.phase) then
+        questNPCTarget = nil
+        return false
+    end
+    if action.override then
+        local overrideOk, override, overridePhase = pcall(questNPCsModule.ResolveOverrideEvent, action.giver)
+        if not overrideOk or not override or override.Quest ~= action.quest
+            or overridePhase ~= action.phase then
+            questNPCTarget = nil
+            return false
+        end
+    end
+    local events = game:GetService("ReplicatedStorage"):FindFirstChild("Events")
+    local remoteName = action.type == "repeat"
+        and (action.phase == "Start" and "GiveQuestFromPool" or "CompleteQuestFromPool")
+        or (action.phase == "Start" and "GiveQuest" or "CompleteQuest")
+    local remote = events and events:FindFirstChild(remoteName)
+    if not remote or not remote:IsA("RemoteEvent") then
+        diagnosticLog("quest-npc-remote", "Quest remote unavailable | " .. remoteName, 5)
+        questNPCTarget = nil
+        questNPCActionAt = now + 5
+        return false
+    end
+    local sent = pcall(function()
+        remote:FireServer(action.type == "repeat" and action.pool or action.quest)
+    end)
+    if not sent then
+        questNPCTarget = nil
+        questNPCActionAt = now + 3
+        return false
+    end
+    action.sentAt = now
+    questNPCPending = action
+    questNPCTarget = nil
+    consoleLog("Quest " .. action.phase .. " requested | " .. action.giver)
+    return true
+end
+
+function questTaskField(taskInfo)
+    local field = taskInfo.Zone or taskInfo.Field or taskInfo.FieldName
+    if field ~= nil then
+        if type(field) == "string" and flowerZones:FindFirstChild(field) then return field end
+        return nil
+    end
+    if taskInfo.Color == "Blue" then return questSettings.blueField end
+    if taskInfo.Color == "Red" then return questSettings.redField end
+    if taskInfo.Color == "White" then return questSettings.whiteField end
+    return selectedFieldName
+end
+
+function questTaskEnabled(taskInfo)
+    -- A tagged pollen task (for example Bomb pollen) needs a specific ability.
+    -- Merely visiting its field is not a reliable way to work on that task.
+    if taskInfo.Tag or taskInfo.Source or taskInfo.Challenge then return false end
+    if taskInfo.Type == "Collect Pollen" then return questSettings.farmPollen end
+    if taskInfo.Type == "Collect Goo" then return questSettings.farmGoo end
+    return false
+end
+
+function questUpdateField()
+    if not questAuto or boostMode or not questModulesReady() then
+        if questFieldName then questFieldName = nil; questTaskLock = nil; resetFieldReturn() end
+        return
+    end
+    -- A selected precise trio or optional stand owns its field until it ends.
+    if preciseFarm and (preciseFarm.taskGoal or preciseFarm.standTarget) then return end
+    local now = os.clock()
+    if now < questTaskScanAt then return end
+    questTaskScanAt = now + 1
+    local ok, stats = pcall(function() return questViewCache:Get() end)
+    if not ok or type(stats) ~= "table" or type(stats.Quests) ~= "table" then return end
+    local selected = nil
+    for _, record in ipairs(stats.Quests.Active or {}) do
+        local definition = questViewModule:Get(record.Name)
+        local giver = definition and definition.NPC
+        local enabled = definition and not definition.Hidden and (
+            definition.Pool and questRepeatEnabled[giver] or not definition.Pool and questMainEnabled[giver]
+        )
+        if enabled and definition.Expiration then
+            local timeOk, currentTime = false, nil
+            if questViewClock then timeOk, currentTime = pcall(questViewClock) end
+            enabled = timeOk and type(currentTime) == "number" and currentTime < definition.Expiration
+        end
+        if enabled then
+            local tasksOk, tasks = pcall(questViewModule.ResolveTasks, definition, stats)
+            if tasksOk and type(tasks) == "table" then
+                local startValues = type(record.StartValues) == "table" and table.clone(record.StartValues) or {}
+                local progressOk, progress = pcall(function()
+                    return questViewModule:GetProgression(tasks, stats, startValues)
+                end)
+                if not progressOk then
+                    diagnosticLog("quest-progress", "Quest progress unavailable | " .. tostring(record.Name), 10)
+                end
+                if progressOk and type(progress) == "table" then
+                    for index, taskInfo in ipairs(tasks) do
+                        local state = progress[index]
+                        local fraction = state and tonumber(state[1])
+                        if fraction and fraction < 1 and questTaskEnabled(taskInfo) then
+                            local field = questTaskField(taskInfo)
+                            if field and flowerZones:FindFirstChild(field) then
+                                local candidate = { quest = record.Name, index = index, field = field }
+                                if questTaskLock and questTaskLock.quest == candidate.quest
+                                    and questTaskLock.index == candidate.index then
+                                    selected = candidate
+                                    break
+                                end
+                                selected = selected or candidate
+                            end
+                        end
+                    end
+                end
+            end
+        end
+        if selected and questTaskLock and selected.quest == questTaskLock.quest
+            and selected.index == questTaskLock.index then break end
+    end
+    questTaskLock = selected
+    local field = selected and selected.field or nil
+    if field ~= questFieldName then
+        questFieldName = field
+        resetFieldReturn()
+        if field then consoleLog("Quest field | " .. field .. " for " .. selected.quest) end
+    end
+end
 
 MovementTab:CreateSection("Movement")
 
@@ -9364,18 +9778,7 @@ task.spawn(function()
     if not remote:IsA("RemoteEvent") then
         return
     end
-    if typeof(getconnections) == "function" and typeof(hookfunction) == "function" then
-        for _, connection in getconnections(remote.OnClientEvent) do
-            local callback = connection.Function
-            if typeof(callback) == "function" then
-                local old
-                old = hookfunction(callback, function(...)
-                    pcall(forgetDupedToken, ...)
-                    return old(...)
-                end)
-            end
-        end
-    end
+    -- Keep one removable listener; permanent function hooks stacked on reload.
     tokenHubConnect(remote.OnClientEvent, function(...)
         pcall(forgetDupedToken, ...)
     end)
@@ -9679,7 +10082,7 @@ function honeyBreakdownText()
                 if index > 12 then
                     break
                 end
-                table.insert(lines, string.format('  <font color="#FFFFFF">%s</font>  <font color="#B8B0C6">%s · %.1f%%</font>', escape(row.name), formatAbbrev(row.amount), row.amount / bucket.total * 100))
+                table.insert(lines, string.format('  <font color="#FFFFFF">%s</font>  <font color="#B8B0C6">%s � %.1f%%</font>', escape(row.name), formatAbbrev(row.amount), row.amount / bucket.total * 100))
             end
         end
         table.insert(lines, "")
@@ -9691,17 +10094,17 @@ function honeyBreakdownText()
         return string.format("%.1f%%", part / whole * 100)
     end
     table.insert(lines, heading("Critical hits"))
-    table.insert(lines, string.format("Crit rate  ·  %s (%d/%d)", percent(critStats.crits, critStats.hits), critStats.crits, critStats.hits))
-    table.insert(lines, "Crit pollen  ·  " .. formatAbbrev(critStats.critPollen))
-    table.insert(lines, string.format("Super crit rate  ·  %s (%d/%d)", percent(critStats.supers, critStats.hits), critStats.supers, critStats.hits))
-    table.insert(lines, "Super crit pollen  ·  " .. formatAbbrev(critStats.superPollen))
+    table.insert(lines, string.format("Crit rate  �  %s (%d/%d)", percent(critStats.crits, critStats.hits), critStats.crits, critStats.hits))
+    table.insert(lines, "Crit pollen  �  " .. formatAbbrev(critStats.critPollen))
+    table.insert(lines, string.format("Super crit rate  �  %s (%d/%d)", percent(critStats.supers, critStats.hits), critStats.supers, critStats.hits))
+    table.insert(lines, "Super crit pollen  �  " .. formatAbbrev(critStats.superPollen))
     table.insert(lines, "")
     table.insert(lines, heading("Goo"))
-    table.insert(lines, "Extra honey  ·  " .. formatAbbrev(gooHoney))
+    table.insert(lines, "Extra honey  �  " .. formatAbbrev(gooHoney))
     table.insert(lines, "")
     table.insert(lines, heading("Full bag"))
-    table.insert(lines, "Pollen not stored  ·  " .. formatAbbrev(bagWaste.pollen))
-    table.insert(lines, "Honey gained while full  ·  " .. formatAbbrev(bagWaste.honey))
+    table.insert(lines, "Pollen not stored  �  " .. formatAbbrev(bagWaste.pollen))
+    table.insert(lines, "Honey gained while full  �  " .. formatAbbrev(bagWaste.honey))
     return table.concat(lines, "\n")
 end
 
@@ -11848,7 +12251,7 @@ function preciseServiceStand(humanoid, root, allowStart)
         local bagStand = preciseBagReady()
         local shotOwns = kind == "shot" and standInShot and preciseStandContinues(active, goal)
         local markOwns = kind == "mark" and goal == "Precise mark" and preciseStandContinues(active, goal)
-            and ((standMarkForScorch and not scorchIsUp()) or bagStand)
+            and standMarkForScorch and not scorchIsUp()
         if not active.Parent or (not shotOwns and not markOwns) then
             preciseReleaseStand()
             active = nil
@@ -11866,7 +12269,7 @@ function preciseServiceStand(humanoid, root, allowStart)
         local validCompletedTarget = pick and pick.Parent == particles and isCrosshair(pick)
         local bagStand = preciseBagReady()
         if validCompletedTarget and completedGoal == "Precise mark" and crosshairState(pick) == "alder"
-            and ((standMarkForScorch and not scorchIsUp()) or bagStand) then
+            and standMarkForScorch and not scorchIsUp() then
             pickKind = "mark"
         elseif validCompletedTarget and standInShot and preciseBagReady() then
             pickKind = "shot"
@@ -12227,6 +12630,7 @@ function farmDecision(humanoid, root)
             return
         end
     end
+    questUpdateField()
     local zone = getSelectedZone()
     local fullState, fullSource = pollenFullState()
     local now = os.clock()
@@ -12281,6 +12685,11 @@ function farmDecision(humanoid, root)
         resetFieldReturn()
         explainDecision("Planters", "visiting an owned mature planter or carrying out the highest-priority nectar assignment")
         faceTowardFlame(humanoid, root)
+        return
+    end
+    if questAuto and not boostMode and serviceQuestNPC(humanoid, root) then
+        releaseStandForPriority()
+        resetFieldReturn()
         return
     end
     -- An eligible planter task outranks returning to the selected farm field.
