@@ -327,14 +327,13 @@ conversionLookPercent = 80
 prioritiseTokenLink = false
 requiredFieldTokens = 1
 actionPriorityEnabled = false
-actionPriorityOrder = { "Precise", "Smiley", "Token Link", "Petals", "Tokens", "Flames" }
+actionPriorityOrder = { "Precise", "Smiley", "Token Link", "Petals", "Tokens" }
 actionPriority = {
     Precise = 70,
     Smiley = 60,
     ["Token Link"] = 50,
     Petals = 40,
-    Tokens = 30,
-    Flames = 20
+    Tokens = 30
 }
 
 function getTokenWeight(name)
@@ -6795,6 +6794,18 @@ MovementTab:CreateSlider({
     end
 })
 
+ui.face = MovementTab:CreateToggle({
+    Name = "Face Fires",
+    CurrentValue = true,
+    Flag = "FaceFires",
+    Callback = function(Value)
+        faceFires = Value
+        if not Value then
+            clearFace(player.Character and player.Character:FindFirstChildOfClass("Humanoid"))
+        end
+    end
+})
+
 autoFarm = true
 autoDig = true
 highlightsEnabled = false
@@ -6986,18 +6997,11 @@ FarmTab:CreateSlider({
     end
 })
 
-FarmTab:CreateSection("Flames")
+FarmTab:CreateSection("Scorching Star")
 
+-- Normal flame farming is parked for now; saved FarmFlames values have no UI
+-- control and cannot reactivate it when settings load.
 farmFlames = false
-
-FarmTab:CreateToggle({
-    Name = "Farm Flames",
-    CurrentValue = false,
-    Flag = "FarmFlames",
-    Callback = function(Value)
-        farmFlames = Value
-    end
-})
 
 FarmTab:CreateToggle({
     Name = "Auto Scorching Star",
@@ -7110,18 +7114,6 @@ FarmTab:CreateSlider({
     Flag = "XflameCampTime5",
     Callback = function(Value)
         xflameCampTime = Value
-    end
-})
-
-ui.face = FarmTab:CreateToggle({
-    Name = "Face Fires",
-    CurrentValue = true,
-    Flag = "FaceFires",
-    Callback = function(Value)
-        faceFires = Value
-        if not Value then
-            clearFace(player.Character and player.Character:FindFirstChildOfClass("Humanoid"))
-        end
     end
 })
 
@@ -11525,7 +11517,7 @@ function runFarmActions(humanoid, root)
             return a.priority > b.priority
         end)
     else
-        for index, name in ipairs({ "Precise", "Smiley", "Token Link", "Petals", "Token Continue", "Flames", "Token Select" }) do
+        for index, name in ipairs({ "Precise", "Smiley", "Token Link", "Petals", "Token Continue", "Token Select" }) do
             table.insert(order, { name = name, index = index })
         end
     end
