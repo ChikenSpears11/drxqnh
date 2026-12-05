@@ -8897,6 +8897,12 @@ bagWasteReadout = SessionTab:CreateParagraph({
 
 VisualsTab:CreateSection("Tokens")
 
+smileAssumedFlowerUnits = 1
+VisualsTab:CreateSlider({ Name = "Assumed Smile Flower Units", Range = { 1, 1000 },
+    Increment = 1, Suffix = " units", CurrentValue = 1, Flag = "SmileAssumedFlowerUnits",
+    Callback = function(value) smileAssumedFlowerUnits = value end })
+VisualsTab:CreateParagraph({ Title = "Smile estimate assumptions",
+    Content = "One unit is one base gather unit in this model, not a measured flower count. Colors are separate scenarios. Live bee stats and buffs are included; flower tiers, random coverage and rewards from activated dupes are unknown." })
 showSmileyPredictions = true
 VisualsTab:CreateToggle({ Name = "Show Smiley Predictions", CurrentValue = true,
     Flag = "ShowSmileyPredictions", Callback = function(value)
@@ -10481,8 +10487,6 @@ honeyBreakdown = {
     Honey = { total = 0, sources = {} },
     Pollen = { total = 0, sources = {} }
 }
-smileyPredictionSamples = {}
-smileyPredictionKeys = {}
 function rewardTags(data)
     local tags = {}
     for _, key in ipairs({ "g", "t", "Tag", "Tags" }) do
@@ -10524,36 +10528,6 @@ function recordDupedPollen(data)
     local row = stats.byAbility[ability] or { raw = 0, events = 0 }
     stats.byAbility[ability] = row
     row.raw += raw; row.events += 1
-end
-function smileyPredictionKey(field, color)
-    local parts = { tostring(field or activeFarmFieldName()), tostring(color or "Unknown") }
-    -- Match every currently readable buff, not just a short hard-coded list.
-    for name in pairs(activeByName) do
-        local stacks = buffStacks(name)
-        if stacks > 0 then table.insert(parts, name .. ":" .. tostring(stacks)) end
-    end
-    table.sort(parts)
-    return table.concat(parts, "|")
-end
-function noteSmileyPollen(data, source)
-    local tags = rewardTags(data)
-    if not tags.Smile and source ~= "Smile" and source ~= "Smile Token" then return end
-    local amount = data.R or data.RawAmount
-    local field, color = data.Z or data.Zone, data.L or data.Color
-    if type(amount) ~= "number" or amount <= 0 or amount >= math.huge
-        or type(field) ~= "string" or type(color) ~= "string" then return end
-    local key = smileyPredictionKey(field, color)
-    local group = smileyPredictionSamples[key]
-    if not group then
-        group = { normal = {}, crit = {}, super = {} }
-        smileyPredictionSamples[key] = group
-        table.insert(smileyPredictionKeys, key)
-        if #smileyPredictionKeys > 30 then smileyPredictionSamples[table.remove(smileyPredictionKeys, 1)] = nil end
-    end
-    local bucket = (data["!"] == true or data.SuperCrit == true) and group.super
-        or (data.I == true or data.Crit == true) and group.crit or group.normal
-    table.insert(bucket, { amount = amount, at = os.clock() })
-    if #bucket > 32 then table.remove(bucket, 1) end
 end
 bagWaste = { pollen = 0, honey = 0 }
 critStats = { hits = 0, crits = 0, supers = 0, critPollen = 0, superPollen = 0 }
@@ -10632,7 +10606,6 @@ function recordHoneyGrant(data)
     end
     bucket.total += amount
     bucket.sources[source] = (bucket.sources[source] or 0) + amount
-    if category == "Pollen" then noteSmileyPollen(data, source) end
     if category == "Pollen" and typeof(data.L) == "string" then
         notePollenCrit(data)
         if typeof(data.G) == "number" and data.G > 0 then
@@ -10760,22 +10733,104 @@ function dupedHoneyText()
         stats.events, stats.ignored, stats.missingRaw))
     return table.concat(lines, "\n")
 end
-function smileyPredictionText(field)
-    local lines = { "SMILE • sampled pollen / reward", "Normal / Crit / Super crit" }
-    for _, color in ipairs({ "Red", "White", "Blue" }) do
-        local group = smileyPredictionSamples[smileyPredictionKey(field, color)]
-        local values = {}
-        for _, kind in ipairs({ "normal", "crit", "super" }) do
-            local total, count = 0, 0
-            for _, sample in ipairs(group and group[kind] or {}) do
-                if os.clock() - sample.at <= 60 then total += sample.amount; count += 1 end
+-- Formula model, not a reconstruction of ServerStorage.DigitalBeeUtils.
+-- Verified: GetGatherAmounts, crit powers, modifier resolver, Smile's described
+-- 50% gather amount and +50% per activated dupe. Assumptions: modifier groups
+-- multiply, every visible live dupe activates, coverage is user-supplied, and
+-- base instant conversion is 50% (100% for super crit). No triggered dupe rewards,
+-- flower tiers, flower depletion, stamps, or unreplicated server bonuses included.
+smileFormulaModules = nil
+smileFormulaNextAt = 0
+smileFormulaInputs = nil
+smileFormulaError = nil
+function smileFinite(value)
+    return type(value) == "number" and value == value and value >= 0 and value < math.huge
+end
+function smileScenario(gather, bonus, dupes, crit, super, honeyValue, coverage)
+    local pollen = gather * 0.5 * (1 + 0.5 * dupes) * bonus * coverage
+    return { pollen = pollen, normal = pollen * 0.5 * honeyValue,
+        crit = pollen * crit * 0.5 * honeyValue,
+        super = pollen * crit * super * honeyValue }
+end
+function smileRefreshFormulaInputs()
+    if os.clock() < smileFormulaNextAt then return smileFormulaInputs, smileFormulaError end
+    smileFormulaNextAt = os.clock() + 1
+    local ok, result = pcall(function()
+        if not smileFormulaModules then
+            local storage = game:GetService("ReplicatedStorage")
+            local modules = {}
+            for key, name in pairs({ stats = "ClientStatCache", bee = "BeeStats",
+                hive = "HoneycombFileTools", modifiers = "StatModifiers" }) do
+                local module = storage:FindFirstChild(name)
+                if not module then error(name .. " unavailable") end
+                modules[key] = require(module)
             end
-            table.insert(values, count >= 3 and ("~" .. formatAbbrev(total / count)) or "Learning")
+            smileFormulaModules = modules
         end
-        table.insert(lines, color .. ": " .. table.concat(values, " / "))
+        local m = smileFormulaModules
+        local stats = m.stats:Get()
+        if type(stats) ~= "table" or type(stats.Honeycomb) ~= "table"
+            or type(stats.Modifiers) ~= "table" then error("Hive or live modifiers unavailable") end
+        local bee = m.hive.GetBeeFileOfType(stats.Honeycomb, "Digital")
+        if type(bee) ~= "table" then error("Digital Bee data unavailable") end
+        -- Passing false avoids adding the Bee Gather tag to an ability reward.
+        local powers, multipliers = m.bee.GetGatherAmounts(bee, stats, nil, false)
+        local crit = m.bee.GetCriticalPower(bee, stats)
+        local super = m.bee.GetSuperCritPower(bee, stats)
+        if not smileFinite(crit) or crit < 1 or not smileFinite(super) or super < 1 then
+            error("Critical power data unavailable")
+        end
+        local tags = { "Smile", "Bee Ability", "Event Bee Ability", "Bee", "Digital Bee", "Event Bee", "Colorless Bee" }
+        table.insert(tags, m.bee.HasTrait(bee, "Gifted") and "Gifted Bee" or "Ungifted Bee")
+        local function resolve(name, params)
+            local value = m.modifiers.Resolve(stats, nil, name, params and m.modifiers.ParamsTag(params) or "_")
+            if not smileFinite(value) then error(name .. " unavailable") end
+            return value
+        end
+        local global = resolve("PollenBonus")
+        for _, tag in ipairs(tags) do global *= resolve("PollenBonus", { Tag = tag }) end
+        local input = { colors = {}, fields = {}, crit = crit, super = super,
+            honeyValue = resolve("PollenValue"), level = bee.Lvl }
+        for _, color in ipairs({ "Red", "White", "Blue" }) do
+            if not smileFinite(powers[color]) or not smileFinite(multipliers[color]) then
+                error("Digital Bee gather amount unavailable")
+            end
+            input.colors[color] = { gather = powers[color] * multipliers[color],
+                bonus = global * resolve("PollenBonus", { Color = color }) }
+        end
+        local field = activeFarmFieldName()
+        if field then input.fields[field] = resolve("PollenBonus", { Zone = field }) end
+        return input
+    end)
+    smileFormulaInputs = ok and result or nil
+    smileFormulaError = ok and nil or tostring(result)
+    if not ok then diagnosticLog("smile-formula", "Smiley estimate unavailable | " .. tostring(result), 10) end
+    return smileFormulaInputs, smileFormulaError
+end
+function smileyPredictionText(field)
+    local input = smileRefreshFormulaInputs()
+    if not input or input.fields[field] == nil then
+        return "SMILE ESTIMATE\nWaiting for live Digital Bee stats\nSee Debug for the missing input"
     end
-    table.insert(lines, "Honey: unavailable • total Smile yield unknown")
-    table.insert(lines, "Flower levels / dupe count not modeled")
+    local zone = flowerZones:FindFirstChild(field)
+    local dupes = 0
+    for _, entry in pairs(dupedTokens) do
+        if entry.name ~= "Smiley" and entry.pos and not dupedExpired(entry)
+            and zone and isInsideField(entry.pos, zone) then dupes += 1 end
+    end
+    local coverage = math.clamp(tonumber(smileAssumedFlowerUnits) or 1, 1, 1000)
+    local lines = { string.format("SMILE HONEY MODEL • Lvl %s • %d dupes", tostring(input.level), dupes),
+        string.format("%d assumed base flower units • Normal / Crit / Super", coverage) }
+    for _, color in ipairs({ "Red", "White", "Blue" }) do
+        local row = input.colors[color]
+        local model = smileScenario(row.gather, row.bonus * input.fields[field], dupes,
+            input.crit, input.super, input.honeyValue, coverage)
+        if not smileFinite(model.super) then return "SMILE ESTIMATE\nLive calculation unavailable" end
+        table.insert(lines, color .. ": ~" .. formatAbbrev(model.normal) .. " / ~"
+            .. formatAbbrev(model.crit) .. " / ~" .. formatAbbrev(model.super))
+    end
+    table.insert(lines, "Color scenarios; conversion assumed 50% / 50% / 100%")
+    table.insert(lines, "Flower tiers/stamps and triggered dupe rewards excluded")
     return table.concat(lines, "\n")
 end
 function drawSmileyPredictions()
@@ -10797,7 +10852,7 @@ function drawSmileyPredictions()
                     anchor.Anchored = true; anchor.Transparency = 1
                     anchor.CanCollide = false; anchor.CanTouch = false; anchor.CanQuery = false; anchor.Parent = folder
                     local gui = Instance.new("BillboardGui"); gui.Name = "Prediction"; gui.Adornee = anchor
-                    gui.Size = UDim2.fromOffset(340, 126); gui.StudsOffset = Vector3.new(0, 4, 0)
+                    gui.Size = UDim2.fromOffset(430, 138); gui.StudsOffset = Vector3.new(0, 4, 0)
                     gui.AlwaysOnTop = true; gui.MaxDistance = 160; gui.Parent = anchor
                     local label = Instance.new("TextLabel"); label.Name = "Text"; label.Size = UDim2.fromScale(1, 1)
                     label.BackgroundColor3 = Color3.fromRGB(23, 18, 32); label.BackgroundTransparency = 0.15
