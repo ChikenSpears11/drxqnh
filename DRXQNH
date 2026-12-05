@@ -8885,6 +8885,12 @@ dupedHoneyReadout = SessionTab:CreateParagraph({
     Content = "Waiting for duped token and honey events"
 })
 
+SessionTab:CreateSection("Smiley Predictions")
+smileyPredictionReadout = SessionTab:CreateParagraph({
+    Title = "Smiley Predictions",
+    Content = "Waiting for pollen grants explicitly sourced to Smile"
+})
+
 SessionTab:CreateSection("Full Bag")
 
 bagWasteReadout = SessionTab:CreateParagraph({
@@ -10468,6 +10474,35 @@ honeyBreakdown = {
     Pollen = { total = 0, sources = {} }
 }
 dupedHoneyTagged = { total = 0, sources = {} }
+smileyPredictionSamples = {}
+smileyPredictionKeys = {}
+function smileyPredictionKey()
+    local parts = { tostring(activeFarmFieldName() or "Unknown field") }
+    for _, buff in ipairs({ "Precision", "Focus", "Inspire", "Red Boost", "Blue Boost",
+        "White Boost", "Bear Morph", "Baby Love", "Scorching Star" }) do
+        table.insert(parts, buff .. ":" .. tostring(tonumber(buffStacks(buff)) or 0))
+    end
+    return table.concat(parts, "|")
+end
+
+function noteSmileyPollen(data, source)
+    if typeof(source) ~= "string" or not string.find(string.lower(source), "smile", 1, true) then return end
+    local amount = pollenGrantTotal(data)
+    if amount <= 0 then return end
+    local key = smileyPredictionKey()
+    local group = smileyPredictionSamples[key]
+    if not group then
+        group = { normal = {}, crit = {}, super = {} }
+        smileyPredictionSamples[key] = group
+        table.insert(smileyPredictionKeys, key)
+        if #smileyPredictionKeys > 30 then
+            smileyPredictionSamples[table.remove(smileyPredictionKeys, 1)] = nil
+        end
+    end
+    local bucket = data["!"] == true and group.super or data.I == true and group.crit or group.normal
+    table.insert(bucket, amount)
+    if #bucket > 32 then table.remove(bucket, 1) end
+end
 bagWaste = { pollen = 0, honey = 0 }
 critStats = { hits = 0, crits = 0, supers = 0, critPollen = 0, superPollen = 0 }
 gooHoney = 0
@@ -10545,6 +10580,7 @@ function recordHoneyGrant(data)
     end
     bucket.total += amount
     bucket.sources[source] = (bucket.sources[source] or 0) + amount
+    if category == "Pollen" then noteSmileyPollen(data, source) end
     if category == "Honey" and string.find(string.lower(source), "duped", 1, true) then
         dupedHoneyTagged.total += amount
         dupedHoneyTagged.sources[source] = (dupedHoneyTagged.sources[source] or 0) + amount
@@ -10698,6 +10734,27 @@ function dupedHoneyText()
         table.insert(lines, row.name .. "  ·  " .. tostring(row.count))
     end
     table.insert(lines, "Activation counts do not measure honey earned.")
+    return table.concat(lines, "\n")
+end
+
+function smileyPredictionText()
+    local key = smileyPredictionKey()
+    local group = smileyPredictionSamples[key]
+    local lines = { "Field: " .. tostring(activeFarmFieldName() or "Unknown") }
+    for _, row in ipairs({ { "Normal hit", "normal" }, { "Crit hit", "crit" },
+        { "Super crit hit", "super" } }) do
+        local samples = group and group[row[2]] or nil
+        if samples and #samples > 0 then
+            local total = 0
+            for _, amount in ipairs(samples) do total += amount end
+            table.insert(lines, row[1] .. ": ~" .. formatAbbrev(total / #samples)
+                .. " pollen per observed flower (" .. #samples .. " samples)")
+        else
+            table.insert(lines, row[1] .. ": Unavailable under current field and buffs")
+        end
+    end
+    table.insert(lines, "Only Smile-sourced grants with matching buff stacks are used.")
+    table.insert(lines, "Flower levels and random flower selection cannot be known before activation.")
     return table.concat(lines, "\n")
 end
 
@@ -13491,6 +13548,7 @@ tokenHubConnect(RunService.Heartbeat, function(delta)
             { sessionReadout, "Honey Report", buildStatsText },
             { honeyBreakdownReadout, "Honey Breakdown", honeyBreakdownText },
             { dupedHoneyReadout, "Duped Token Honey", dupedHoneyText },
+            { smileyPredictionReadout, "Smiley Predictions", smileyPredictionText },
             { bagWasteReadout, "Full Bag Waste", bagWasteText },
             { markTypeReadout, "Mark Types", markTypeText },
             { dupedCountReadout, "Duped Tokens In Field", function()
