@@ -85,10 +85,12 @@ wifiReconnectJobId = game.JobId
 wifiReconnectPending = false
 wifiReconnectRunning = false
 wifiReconnectLastAt = 0
+wifiReconnectAttempts = 0
 wifiReconnectService = game:GetService("TeleportService")
 
-function requestWifiReconnect()
+function requestWifiReconnect(reason)
     if not tokenHubAlive then return end
+    wifiReconnectReason = reason or wifiReconnectReason or "session failure"
     wifiReconnectPending = true
     if wifiReconnectRunning then return end
     wifiReconnectRunning = true
@@ -97,10 +99,13 @@ function requestWifiReconnect()
             local now = os.clock()
             if now - wifiReconnectLastAt >= 8 then
                 wifiReconnectLastAt = now
-                local reconnected = pcall(function()
+                wifiReconnectAttempts += 1
+                pcall(function()
                     wifiReconnectService:TeleportReconnect()
                 end)
-                if not reconnected and wifiReconnectPlaceId and wifiReconnectJobId ~= "" then
+                -- TeleportReconnect can return without throwing even when no
+                -- reconnect starts. Retry the saved server after two attempts.
+                if wifiReconnectAttempts >= 2 and wifiReconnectPlaceId and wifiReconnectJobId ~= "" then
                     pcall(function()
                         wifiReconnectService:TeleportToPlaceInstance(wifiReconnectPlaceId, wifiReconnectJobId, player)
                     end)
@@ -115,12 +120,30 @@ end
 pcall(function()
     wifiNetworkClient = game:GetService("NetworkClient")
     tokenHubConnect(wifiNetworkClient.ConnectionFailed, function()
-        requestWifiReconnect()
+        requestWifiReconnect("network connection failed")
     end)
     tokenHubConnect(wifiNetworkClient.ConnectionAccepted, function()
         wifiReconnectPending = false
+        wifiReconnectAttempts = 0
+        wifiReconnectReason = nil
         wifiReconnectPlaceId = game.PlaceId
         wifiReconnectJobId = game.JobId
+    end)
+end)
+
+pcall(function()
+    tokenHubConnect(wifiReconnectService.TeleportInitFailed, function(failedPlayer)
+        if failedPlayer == player then
+            requestWifiReconnect("teleport initialization failed")
+        end
+    end)
+end)
+
+pcall(function()
+    tokenHubConnect(player.OnTeleport, function(state)
+        if state == Enum.TeleportState.Failed then
+            requestWifiReconnect("player teleport failed")
+        end
     end)
 end)
 
