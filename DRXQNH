@@ -8888,6 +8888,15 @@ dupedHoneyReadout = SessionTab:CreateParagraph({
 SessionTab:CreateButton({ Name = "Reset Duped Pollen", Callback = function()
     resetDupedPollen()
 end })
+SessionTab:CreateSection("Full Bag")
+
+bagWasteReadout = SessionTab:CreateParagraph({
+    Title = "Full Bag Waste",
+    Content = "Waiting for a full bag"
+})
+
+VisualsTab:CreateSection("Tokens")
+
 showSmileyPredictions = true
 VisualsTab:CreateToggle({ Name = "Show Smiley Predictions", CurrentValue = true,
     Flag = "ShowSmileyPredictions", Callback = function(value)
@@ -8898,14 +8907,6 @@ VisualsTab:CreateToggle({ Name = "Show Smiley Predictions", CurrentValue = true,
         end
     end })
 
-SessionTab:CreateSection("Full Bag")
-
-bagWasteReadout = SessionTab:CreateParagraph({
-    Title = "Full Bag Waste",
-    Content = "Waiting for a full bag"
-})
-
-VisualsTab:CreateSection("Tokens")
 
 VisualsTab:CreateToggle({
     Name = "Highlights",
