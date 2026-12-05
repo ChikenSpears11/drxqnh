@@ -244,7 +244,7 @@ _G.TokenHubCleanup = function()
         humanoid.PlatformStand = false
         humanoid.AutoRotate = true
     end
-    for _, name in ipairs({ "PreciseAvoidDebug", "MarkRadiusDebug", "DupedLifeEsp", "TokenLifeEsp", "PreciseShotDebug", "FarmPathDebug", "SpotlightBeamDebug", "PreciseTimerEsp", "FlameTimerEsp" }) do
+    for _, name in ipairs({ "SmileyPredictionEsp", "PreciseAvoidDebug", "MarkRadiusDebug", "DupedLifeEsp", "TokenLifeEsp", "PreciseShotDebug", "FarmPathDebug", "SpotlightBeamDebug", "PreciseTimerEsp", "FlameTimerEsp" }) do
         destroyNamed(workspace, name)
         destroyNamed(workspace.CurrentCamera, name)
     end
@@ -8879,17 +8879,24 @@ honeyBreakdownReadout = SessionTab:CreateParagraph({
 })
 honeyBreakdownReadout.Content.RichText = true
 
-SessionTab:CreateSection("Duped Token Honey")
+SessionTab:CreateSection("Duped Pollen")
 dupedHoneyReadout = SessionTab:CreateParagraph({
-    Title = "Duped Token Honey",
-    Content = "Waiting for duped token and honey events"
+    Title = "Duped Pollen",
+    Content = "Waiting for pollen grants tagged Duped Ability"
 })
 
-SessionTab:CreateSection("Smiley Predictions")
-smileyPredictionReadout = SessionTab:CreateParagraph({
-    Title = "Smiley Predictions",
-    Content = "Waiting for pollen grants explicitly sourced to Smile"
-})
+SessionTab:CreateButton({ Name = "Reset Duped Pollen", Callback = function()
+    resetDupedPollen()
+end })
+showSmileyPredictions = true
+VisualsTab:CreateToggle({ Name = "Show Smiley Predictions", CurrentValue = true,
+    Flag = "ShowSmileyPredictions", Callback = function(value)
+        showSmileyPredictions = value
+        if not value then
+            local folder = workspace:FindFirstChild("SmileyPredictionEsp")
+            if folder then folder:Destroy() end
+        end
+    end })
 
 SessionTab:CreateSection("Full Bag")
 
@@ -10473,34 +10480,78 @@ honeyBreakdown = {
     Honey = { total = 0, sources = {} },
     Pollen = { total = 0, sources = {} }
 }
-dupedHoneyTagged = { total = 0, sources = {} }
 smileyPredictionSamples = {}
 smileyPredictionKeys = {}
-function smileyPredictionKey()
-    local parts = { tostring(activeFarmFieldName() or "Unknown field") }
-    for _, buff in ipairs({ "Precision", "Focus", "Inspire", "Red Boost", "Blue Boost",
-        "White Boost", "Bear Morph", "Baby Love", "Scorching Star" }) do
-        table.insert(parts, buff .. ":" .. tostring(tonumber(buffStacks(buff)) or 0))
+function rewardTags(data)
+    local tags = {}
+    for _, key in ipairs({ "g", "t", "Tag", "Tags" }) do
+        local value = data[key]
+        if type(value) == "string" then tags[value] = true
+        elseif type(value) == "table" then
+            for _, tag in pairs(value) do if type(tag) == "string" then tags[tag] = true end end
+        end
     end
+    return tags
+end
+function resetDupedPollen()
+    dupedPollenStats = { started = os.clock(), raw = 0, bag = 0, converted = 0,
+        allRaw = 0, events = 0, ignored = 0, missingRaw = 0, byAbility = {} }
+end
+resetDupedPollen()
+function recordDupedPollen(data)
+    local stats = dupedPollenStats
+    if (data.C or data.Category) ~= "Pollen" then stats.ignored += 1; return end
+    local raw = data.R or data.RawAmount
+    if type(raw) ~= "number" or raw < 0 or raw ~= raw or raw == math.huge then
+        stats.missingRaw += 1; return
+    end
+    stats.allRaw += raw
+    local tags = rewardTags(data)
+    if not tags["Duped Ability"] then stats.ignored += 1; return end
+    stats.raw += raw
+    stats.events += 1
+    local bag = data.A or data.Amount
+    local converted = data.c or data.Converted
+    if type(bag) == "number" and bag >= 0 and bag < math.huge then stats.bag += bag end
+    if type(converted) == "number" and converted >= 0 and converted < math.huge then stats.converted += converted end
+    local ability = "Other tagged ability"
+    for _, name in ipairs({ "Red Bomb", "Blue Bomb", "Buzz Bomb", "Smile", "Target Practice",
+        "Mark Surge", "Triangulate", "Red Pulse", "Blue Pulse", "Scratch", "Beamstorm",
+        "Pollen Haze", "Flame" }) do
+        if tags[name] then ability = name; break end
+    end
+    local row = stats.byAbility[ability] or { raw = 0, events = 0 }
+    stats.byAbility[ability] = row
+    row.raw += raw; row.events += 1
+end
+function smileyPredictionKey(field, color)
+    local parts = { tostring(field or activeFarmFieldName()), tostring(color or "Unknown") }
+    -- Match every currently readable buff, not just a short hard-coded list.
+    for name in pairs(activeByName) do
+        local stacks = buffStacks(name)
+        if stacks > 0 then table.insert(parts, name .. ":" .. tostring(stacks)) end
+    end
+    table.sort(parts)
     return table.concat(parts, "|")
 end
-
 function noteSmileyPollen(data, source)
-    if typeof(source) ~= "string" or not string.find(string.lower(source), "smile", 1, true) then return end
-    local amount = pollenGrantTotal(data)
-    if amount <= 0 then return end
-    local key = smileyPredictionKey()
+    local tags = rewardTags(data)
+    if not tags.Smile and source ~= "Smile" and source ~= "Smile Token" then return end
+    local amount = data.R or data.RawAmount
+    local field, color = data.Z or data.Zone, data.L or data.Color
+    if type(amount) ~= "number" or amount <= 0 or amount >= math.huge
+        or type(field) ~= "string" or type(color) ~= "string" then return end
+    local key = smileyPredictionKey(field, color)
     local group = smileyPredictionSamples[key]
     if not group then
         group = { normal = {}, crit = {}, super = {} }
         smileyPredictionSamples[key] = group
         table.insert(smileyPredictionKeys, key)
-        if #smileyPredictionKeys > 30 then
-            smileyPredictionSamples[table.remove(smileyPredictionKeys, 1)] = nil
-        end
+        if #smileyPredictionKeys > 30 then smileyPredictionSamples[table.remove(smileyPredictionKeys, 1)] = nil end
     end
-    local bucket = data["!"] == true and group.super or data.I == true and group.crit or group.normal
-    table.insert(bucket, amount)
+    local bucket = (data["!"] == true or data.SuperCrit == true) and group.super
+        or (data.I == true or data.Crit == true) and group.crit or group.normal
+    table.insert(bucket, { amount = amount, at = os.clock() })
     if #bucket > 32 then table.remove(bucket, 1) end
 end
 bagWaste = { pollen = 0, honey = 0 }
@@ -10557,8 +10608,8 @@ function recordHoneyGrant(data)
     if not bucket then
         return
     end
-    local amount = grantPackAmount(data)
-    if not amount then
+    local amount = category == "Pollen" and pollenGrantTotal(data) or grantPackAmount(data)
+    if not amount or amount <= 0 then
         return
     end
     local source = "Unknown"
@@ -10581,10 +10632,6 @@ function recordHoneyGrant(data)
     bucket.total += amount
     bucket.sources[source] = (bucket.sources[source] or 0) + amount
     if category == "Pollen" then noteSmileyPollen(data, source) end
-    if category == "Honey" and string.find(string.lower(source), "duped", 1, true) then
-        dupedHoneyTagged.total += amount
-        dupedHoneyTagged.sources[source] = (dupedHoneyTagged.sources[source] or 0) + amount
-    end
     if category == "Pollen" and typeof(data.L) == "string" then
         notePollenCrit(data)
         if typeof(data.G) == "number" and data.G > 0 then
@@ -10603,23 +10650,13 @@ function recordHoneyGrant(data)
     end
 end
 
-function noteHoneyPack(...)
-    local function consider(value, depth)
-        if depth > 6 or typeof(value) ~= "table" then
-            return
-        end
-        if value.C or value.Category then
-            recordHoneyGrant(value)
-        end
-        for _, child in pairs(value) do
-            if typeof(child) == "table" then
-                consider(child, depth + 1)
-            end
-        end
-    end
-    for index = 1, select("#", ...) do
-        consider(select(index, ...), 0)
-    end
+function noteHoneyPack(action, data)
+    if action ~= "Give" then dupedPollenStats.ignored += 1; return end
+    if type(data) ~= "table" then dupedPollenStats.ignored += 1; return end
+    -- No packet reward ID is supplied. Equal-valued grants are legitimate
+    -- separate rewards; neither time nor value is used to deduplicate them.
+    recordDupedPollen(data)
+    recordHoneyGrant(data)
 end
 
 honeySourceSkip = {
@@ -10695,7 +10732,7 @@ function honeyBreakdownText()
     table.insert(lines, "Super crit pollen  ·  " .. formatAbbrev(critStats.superPollen))
     table.insert(lines, "")
     table.insert(lines, heading("Goo"))
-    table.insert(lines, "Extra honey  ·  " .. formatAbbrev(gooHoney))
+    table.insert(lines, "Goo recorded  ·  " .. formatAbbrev(gooHoney))
     table.insert(lines, "")
     table.insert(lines, heading("Full bag"))
     table.insert(lines, "Pollen not stored  ·  " .. formatAbbrev(bagWaste.pollen))
@@ -10704,58 +10741,76 @@ function honeyBreakdownText()
 end
 
 function dupedHoneyText()
-    local lines = {}
-    local honey = honeyBreakdown.Honey.total
-    if dupedHoneyTagged.total > 0 and honey > 0 then
-        table.insert(lines, string.format("At least %.1f%% of recorded honey · %s explicitly tagged as duped",
-            dupedHoneyTagged.total / honey * 100, formatAbbrev(dupedHoneyTagged.total)))
-        local tagged = {}
-        for source, amount in pairs(dupedHoneyTagged.sources) do
-            table.insert(tagged, { source = shortHoneySource(source), amount = amount })
-        end
-        table.sort(tagged, function(a, b) return a.amount > b.amount end)
-        for index, row in ipairs(tagged) do
-            if index > 8 then break end
-            table.insert(lines, row.source .. "  ·  " .. formatAbbrev(row.amount))
-        end
-    else
-        table.insert(lines, "Honey share: Unavailable")
-        table.insert(lines, "Honey grants have not identified a duped token as their source.")
+    local stats = dupedPollenStats
+    local share = stats.allRaw > 0 and string.format("%.2f%%", stats.raw / stats.allRaw * 100) or "Unavailable"
+    local lines = { "Confirmed duped pollen: " .. formatAbbrev(stats.raw) .. "  |  " .. share .. " of recorded pollen",
+        "Pollen/hour: " .. (os.clock() - stats.started >= 10 and formatAbbrev(stats.raw * 3600 / (os.clock() - stats.started)) or "Collecting data"),
+        "Added to bag: " .. formatAbbrev(stats.bag),
+        "Pollen reported converted: " .. formatAbbrev(stats.converted) .. " (not honey)",
+        "Honey attributable to dupes: Unavailable", "By ability:" }
+    local rows = {}
+    for name, row in pairs(stats.byAbility) do table.insert(rows, { name = name, raw = row.raw }) end
+    table.sort(rows, function(a, b) return a.raw > b.raw end)
+    for _, row in ipairs(rows) do
+        table.insert(lines, row.name .. ": " .. formatAbbrev(row.raw) .. string.format(" (%.1f%% of duped pollen)", stats.raw > 0 and row.raw / stats.raw * 100 or 0))
     end
-    local activations = {}
-    for name, count in pairs(dupedActivationCounts) do
-        table.insert(activations, { name = name, count = count })
-    end
-    table.sort(activations, function(a, b) return a.count > b.count end)
-    table.insert(lines, "Activated duped tokens:")
-    if #activations == 0 then table.insert(lines, "None observed this session") end
-    for index, row in ipairs(activations) do
-        if index > 12 then break end
-        table.insert(lines, row.name .. "  ·  " .. tostring(row.count))
-    end
-    table.insert(lines, "Activation counts do not measure honey earned.")
+    if #rows == 0 then table.insert(lines, "Waiting for the Duped Ability tag") end
+    table.insert(lines, string.format("Reward packets: %d counted | %d ignored | %d missing raw pollen",
+        stats.events, stats.ignored, stats.missingRaw))
     return table.concat(lines, "\n")
 end
-
-function smileyPredictionText()
-    local key = smileyPredictionKey()
-    local group = smileyPredictionSamples[key]
-    local lines = { "Field: " .. tostring(activeFarmFieldName() or "Unknown") }
-    for _, row in ipairs({ { "Normal hit", "normal" }, { "Crit hit", "crit" },
-        { "Super crit hit", "super" } }) do
-        local samples = group and group[row[2]] or nil
-        if samples and #samples > 0 then
-            local total = 0
-            for _, amount in ipairs(samples) do total += amount end
-            table.insert(lines, row[1] .. ": ~" .. formatAbbrev(total / #samples)
-                .. " pollen per observed flower (" .. #samples .. " samples)")
-        else
-            table.insert(lines, row[1] .. ": Unavailable under current field and buffs")
+function smileyPredictionText(field)
+    local lines = { "SMILE • sampled pollen / reward", "Normal / Crit / Super crit" }
+    for _, color in ipairs({ "Red", "White", "Blue" }) do
+        local group = smileyPredictionSamples[smileyPredictionKey(field, color)]
+        local values = {}
+        for _, kind in ipairs({ "normal", "crit", "super" }) do
+            local total, count = 0, 0
+            for _, sample in ipairs(group and group[kind] or {}) do
+                if os.clock() - sample.at <= 60 then total += sample.amount; count += 1 end
+            end
+            table.insert(values, count >= 3 and ("~" .. formatAbbrev(total / count)) or "Learning")
+        end
+        table.insert(lines, color .. ": " .. table.concat(values, " / "))
+    end
+    table.insert(lines, "Honey: unavailable • total Smile yield unknown")
+    table.insert(lines, "Flower levels / dupe count not modeled")
+    return table.concat(lines, "\n")
+end
+function drawSmileyPredictions()
+    local folder = workspace:FindFirstChild("SmileyPredictionEsp")
+    if not showSmileyPredictions then if folder then folder:Destroy() end; return end
+    if not folder then folder = Instance.new("Folder"); folder.Name = "SmileyPredictionEsp"; folder.Parent = workspace end
+    local seen, textByField = {}, {}
+    for id, entry in pairs(dupedTokens) do
+        if entry.name == "Smiley" and entry.pos and not dupedExpired(entry) then
+            local field = nil
+            for _, zone in ipairs(flowerZones:GetChildren()) do
+                if isInsideField(entry.pos, zone) then field = zone.Name; break end
+            end
+            if field == activeFarmFieldName() then
+                seen[id] = true
+                local anchor = folder:FindFirstChild(id)
+                if not anchor then
+                    anchor = Instance.new("Part"); anchor.Name = id; anchor.Size = Vector3.new(0.1, 0.1, 0.1)
+                    anchor.Anchored = true; anchor.Transparency = 1
+                    anchor.CanCollide = false; anchor.CanTouch = false; anchor.CanQuery = false; anchor.Parent = folder
+                    local gui = Instance.new("BillboardGui"); gui.Name = "Prediction"; gui.Adornee = anchor
+                    gui.Size = UDim2.fromOffset(340, 126); gui.StudsOffset = Vector3.new(0, 4, 0)
+                    gui.AlwaysOnTop = true; gui.MaxDistance = 160; gui.Parent = anchor
+                    local label = Instance.new("TextLabel"); label.Name = "Text"; label.Size = UDim2.fromScale(1, 1)
+                    label.BackgroundColor3 = Color3.fromRGB(23, 18, 32); label.BackgroundTransparency = 0.15
+                    label.TextColor3 = Color3.fromRGB(238, 225, 255); label.TextSize = 14; label.Font = Enum.Font.GothamMedium
+                    label.Parent = gui
+                    local corner = Instance.new("UICorner"); corner.CornerRadius = UDim.new(0, 8); corner.Parent = label
+                end
+                anchor.Position = entry.pos
+                textByField[field] = textByField[field] or smileyPredictionText(field)
+                anchor.Prediction.Text.Text = textByField[field]
+            end
         end
     end
-    table.insert(lines, "Only Smile-sourced grants with matching buff stacks are used.")
-    table.insert(lines, "Flower levels and random flower selection cannot be known before activation.")
-    return table.concat(lines, "\n")
+    for _, anchor in ipairs(folder:GetChildren()) do if not seen[anchor.Name] then anchor:Destroy() end end
 end
 
 function bagWasteText()
@@ -13540,6 +13595,7 @@ tokenHubConnect(RunService.Heartbeat, function(delta)
 
     if os.clock() - lastReadout > 0.5 and not readoutJobs then
         lastReadout = os.clock()
+        pcall(drawSmileyPredictions)
         if not paragraphsReady then
             ai.repairParagraphs()
             paragraphsReady = true
@@ -13547,8 +13603,7 @@ tokenHubConnect(RunService.Heartbeat, function(delta)
         readoutJobs = {
             { sessionReadout, "Honey Report", buildStatsText },
             { honeyBreakdownReadout, "Honey Breakdown", honeyBreakdownText },
-            { dupedHoneyReadout, "Duped Token Honey", dupedHoneyText },
-            { smileyPredictionReadout, "Smiley Predictions", smileyPredictionText },
+            { dupedHoneyReadout, "Duped Pollen", dupedHoneyText },
             { bagWasteReadout, "Full Bag Waste", bagWasteText },
             { markTypeReadout, "Mark Types", markTypeText },
             { dupedCountReadout, "Duped Tokens In Field", function()
