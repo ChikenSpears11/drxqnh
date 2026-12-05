@@ -147,6 +147,37 @@ pcall(function()
     end)
 end)
 
+reconnectPromptWatched = setmetatable({}, { __mode = "k" })
+function reconnectPromptCheck(errorPrompt)
+    if errorPrompt and errorPrompt.Parent and errorPrompt.Visible then
+        requestWifiReconnect("Roblox error prompt appeared")
+    end
+end
+
+function reconnectPromptWatch(instance)
+    if not instance or reconnectPromptWatched[instance] then return end
+    local errorPrompt = instance.Name == "ErrorPrompt" and instance
+        or instance:FindFirstAncestor("ErrorPrompt")
+    if not errorPrompt or not errorPrompt:IsA("GuiObject") then return end
+    reconnectPromptWatched[errorPrompt] = true
+    tokenHubConnect(errorPrompt:GetPropertyChangedSignal("Visible"), function()
+        reconnectPromptCheck(errorPrompt)
+    end)
+    reconnectPromptCheck(errorPrompt)
+end
+
+pcall(function()
+    coreGui = game:GetService("CoreGui")
+    tokenHubConnect(coreGui.DescendantAdded, reconnectPromptWatch)
+    local promptGui = coreGui:FindFirstChild("RobloxPromptGui")
+    local overlay = promptGui and promptGui:FindFirstChild("promptOverlay")
+    if overlay then
+        for _, item in ipairs(overlay:GetDescendants()) do
+            reconnectPromptWatch(item)
+        end
+    end
+end)
+
 tokenHubConnect(player.Idled, function()
     local virtualUser = game:GetService("VirtualUser")
     virtualUser:CaptureController()
