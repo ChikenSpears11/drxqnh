@@ -8879,6 +8879,12 @@ honeyBreakdownReadout = SessionTab:CreateParagraph({
 })
 honeyBreakdownReadout.Content.RichText = true
 
+SessionTab:CreateSection("Duped Token Honey")
+dupedHoneyReadout = SessionTab:CreateParagraph({
+    Title = "Duped Token Honey",
+    Content = "Waiting for duped token and honey events"
+})
+
 SessionTab:CreateSection("Full Bag")
 
 bagWasteReadout = SessionTab:CreateParagraph({
@@ -10310,6 +10316,15 @@ function forgetDupedToken(...)
     end
 end
 
+dupedActivationCounts = {}
+function noteDupedActivation(id, activated)
+    if activated ~= true or (typeof(id) ~= "number" and typeof(id) ~= "string") then return end
+    local entry = dupedTokens[tostring(id)]
+    if not entry then return end
+    local name = entry.name or "Unknown token"
+    dupedActivationCounts[name] = (dupedActivationCounts[name] or 0) + 1
+end
+
 task.spawn(function()
     local events = game:GetService("ReplicatedStorage"):WaitForChild("Events")
     local remote = events:WaitForChild("DupedTokenDestroy")
@@ -10318,6 +10333,7 @@ task.spawn(function()
     end
     -- Keep one removable listener; permanent function hooks stacked on reload.
     tokenHubConnect(remote.OnClientEvent, function(...)
+        pcall(noteDupedActivation, ...)
         pcall(forgetDupedToken, ...)
     end)
 end)
@@ -10451,6 +10467,7 @@ honeyBreakdown = {
     Honey = { total = 0, sources = {} },
     Pollen = { total = 0, sources = {} }
 }
+dupedHoneyTagged = { total = 0, sources = {} }
 bagWaste = { pollen = 0, honey = 0 }
 critStats = { hits = 0, crits = 0, supers = 0, critPollen = 0, superPollen = 0 }
 gooHoney = 0
@@ -10528,6 +10545,10 @@ function recordHoneyGrant(data)
     end
     bucket.total += amount
     bucket.sources[source] = (bucket.sources[source] or 0) + amount
+    if category == "Honey" and string.find(string.lower(source), "duped", 1, true) then
+        dupedHoneyTagged.total += amount
+        dupedHoneyTagged.sources[source] = (dupedHoneyTagged.sources[source] or 0) + amount
+    end
     if category == "Pollen" and typeof(data.L) == "string" then
         notePollenCrit(data)
         if typeof(data.G) == "number" and data.G > 0 then
@@ -10643,6 +10664,40 @@ function honeyBreakdownText()
     table.insert(lines, heading("Full bag"))
     table.insert(lines, "Pollen not stored  ·  " .. formatAbbrev(bagWaste.pollen))
     table.insert(lines, "Honey gained while full  ·  " .. formatAbbrev(bagWaste.honey))
+    return table.concat(lines, "\n")
+end
+
+function dupedHoneyText()
+    local lines = {}
+    local honey = honeyBreakdown.Honey.total
+    if dupedHoneyTagged.total > 0 and honey > 0 then
+        table.insert(lines, string.format("At least %.1f%% of recorded honey · %s explicitly tagged as duped",
+            dupedHoneyTagged.total / honey * 100, formatAbbrev(dupedHoneyTagged.total)))
+        local tagged = {}
+        for source, amount in pairs(dupedHoneyTagged.sources) do
+            table.insert(tagged, { source = shortHoneySource(source), amount = amount })
+        end
+        table.sort(tagged, function(a, b) return a.amount > b.amount end)
+        for index, row in ipairs(tagged) do
+            if index > 8 then break end
+            table.insert(lines, row.source .. "  ·  " .. formatAbbrev(row.amount))
+        end
+    else
+        table.insert(lines, "Honey share: Unavailable")
+        table.insert(lines, "Honey grants have not identified a duped token as their source.")
+    end
+    local activations = {}
+    for name, count in pairs(dupedActivationCounts) do
+        table.insert(activations, { name = name, count = count })
+    end
+    table.sort(activations, function(a, b) return a.count > b.count end)
+    table.insert(lines, "Activated duped tokens:")
+    if #activations == 0 then table.insert(lines, "None observed this session") end
+    for index, row in ipairs(activations) do
+        if index > 12 then break end
+        table.insert(lines, row.name .. "  ·  " .. tostring(row.count))
+    end
+    table.insert(lines, "Activation counts do not measure honey earned.")
     return table.concat(lines, "\n")
 end
 
@@ -13435,6 +13490,7 @@ tokenHubConnect(RunService.Heartbeat, function(delta)
         readoutJobs = {
             { sessionReadout, "Honey Report", buildStatsText },
             { honeyBreakdownReadout, "Honey Breakdown", honeyBreakdownText },
+            { dupedHoneyReadout, "Duped Token Honey", dupedHoneyText },
             { bagWasteReadout, "Full Bag Waste", bagWasteText },
             { markTypeReadout, "Mark Types", markTypeText },
             { dupedCountReadout, "Duped Tokens In Field", function()
