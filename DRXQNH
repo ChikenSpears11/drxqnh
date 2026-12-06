@@ -198,6 +198,10 @@ function destroyNamed(parent, name)
 end
 
 _G.TokenHubCleanup = function()
+    if optimizer and optimizer.ready then
+        pcall(optimizerClose, true)
+        pcall(optimizerSave)
+    end
     tokenHubAlive = false
     if typeof(combatCancel) == "function" then
         local character = player.Character
@@ -3869,8 +3873,7 @@ function preciseMarkGoalPoint(center, start, hazards, radius)
     return best
 end
 
-function preciseMarkRoute(rootPos, center, hazards)
-    local radius = preciseClearRadius()
+function preciseBuildMarkRoute(rootPos, center, hazards, radius)
     local y = rootPos.Y
     local function flat(pos)
         return Vector3.new(pos.X, y, pos.Z)
@@ -3926,6 +3929,77 @@ function preciseMarkRoute(rootPos, center, hazards)
         end
     end
     return nil
+end
+
+preciseSaferRoute = nil
+function preciseMarkRoute(rootPos, center, hazards)
+    local hard = preciseClearRadius()
+    local zone = getSelectedZone()
+    local function valid(route)
+        if not route or #route == 0 or flatDist(route[#route], center) > 3.5 then return false end
+        local previous = rootPos
+        for _, point in ipairs(route) do
+            if not preciseSegmentOk(previous, point, hazards, hard) then return false end
+            previous = point
+        end
+        return true
+    end
+    local function length(route)
+        local total, previous = 0, rootPos
+        for _, point in ipairs(route) do total += flatDist(previous, point); previous = point end
+        return total
+    end
+    local cached = preciseSaferRoute
+    local unchanged = cached and cached.zone == zone and flatDist(cached.center, center) < 0.05
+        and #cached.hazards == #hazards
+    if unchanged then
+        for index, hazard in ipairs(hazards) do
+            if flatDist(hazard, cached.hazards[index]) > 0.05 then unchanged = false; break end
+        end
+    end
+    if unchanged then
+        -- A close waypoint is not permission to cut across a forbidden disk.
+        while cached.route[2] and flatDist(rootPos, cached.route[1]) <= 2
+            and preciseSegmentOk(rootPos, cached.route[2], hazards, hard) do
+            table.remove(cached.route, 1)
+        end
+        if not valid(cached.route) then unchanged = false end
+        if unchanged then
+            local previous, clearance = rootPos, cached.radius
+            for _, point in ipairs(cached.route) do
+                for _, hazard in ipairs(hazards) do
+                    clearance = math.min(clearance, flatDist(closestOnSegment(previous, point, hazard), hazard))
+                end
+                previous = point
+            end
+            cached.radius = clearance
+        end
+    end
+    if unchanged and os.clock() - cached.at < 0.5 then return table.clone(cached.route) end
+    local baseline = preciseBuildMarkRoute(rootPos, center, hazards, hard)
+    if not baseline then preciseSaferRoute = nil; return nil end
+    local best, selectedRadius = baseline, hard
+    local budget = length(baseline) * 1.5 + 6
+    -- Prefer clearance, but do not turn a short shot into an enormous detour.
+    -- Starting near a disk limits the clearance any route can initially achieve.
+    local preferred = hard + 2
+    for _, hazard in ipairs(hazards) do preferred = math.min(preferred, flatDist(rootPos, hazard) - 0.05) end
+    if #hazards > 0 and preferred > hard + 0.25 then
+        for _, radius in ipairs({ preferred, (preferred + hard) / 2 }) do
+            local route = preciseBuildMarkRoute(rootPos, center, hazards, radius)
+            if route and valid(route) and length(route) <= budget then
+                best, selectedRadius = route, radius
+                break
+            end
+        end
+    end
+    if unchanged and cached.radius >= selectedRadius - 0.1
+        and length(cached.route) <= length(best) * 1.15 + 2 then
+        best, selectedRadius = cached.route, cached.radius
+    end
+    preciseSaferRoute = { route = table.clone(best), radius = selectedRadius, at = os.clock(),
+        center = center, zone = zone, hazards = table.clone(hazards) }
+    return best
 end
 
 function preciseCrossesDisk(a, b, hazards, radius)
@@ -4381,9 +4455,6 @@ function preciseTick(humanoid, root, handoff)
     if goal == "Precise mark" then
         route = preciseMarkRoute(root.Position, center, markHazardPositions(target))
         if route then
-            while route[2] and flatDist(root.Position, route[1]) <= 2 do
-                table.remove(route, 1)
-            end
             preciseFarm.route = route
             preciseFarm.routeTarget = target
             dest = route[1]
@@ -5257,6 +5328,310 @@ function drawMarkRadius()
     end
 end
 
+-- Observation-only optimiser foundation. No movement, priorities, remotes or settings are changed.
+optimizerEnabled = true
+optimizer = { version = 1, ready = false, history = {}, recent = {}, profiles = {},
+    totals = { honeyGiven = 0, honeyTaken = 0, pollenRaw = 0, dupedRaw = 0, packets = 0 },
+    storage = "Starting", nextProfile = 0, action = "Starting", reason = "", window = nil }
+optimizer.sessionId = HttpService:GenerateGUID(false)
+function optimizerNumber(n)
+    return type(n) == "number" and n == n and math.abs(n) < math.huge
+end
+function optimizerCopy(value, depth)
+    depth = depth or 0
+    if depth > 7 then return nil end
+    if type(value) == "boolean" or type(value) == "string" then return value end
+    if optimizerNumber(value) then return value end
+    if type(value) ~= "table" then return nil end
+    local result, count = {}, 0
+    for key, child in pairs(value) do
+        if type(key) == "string" or type(key) == "number" then
+            count += 1; if count > 250 then break end
+            result[tostring(key)] = optimizerCopy(child, depth + 1)
+        end
+    end
+    return result
+end
+function optimizerCanonical(value)
+    if type(value) ~= "table" then return HttpService:JSONEncode(value) end
+    local keys, parts = {}, {}
+    for key in pairs(value) do table.insert(keys, key) end
+    table.sort(keys)
+    for _, key in ipairs(keys) do table.insert(parts, HttpService:JSONEncode(key) .. ":" .. optimizerCanonical(value[key])) end
+    return "{" .. table.concat(parts, ",") .. "}"
+end
+function optimizerHash(value)
+    local hash = 5381
+    for index = 1, #value do hash = (hash * 33 + string.byte(value, index)) % 4294967296 end
+    return string.format("%08x", hash)
+end
+function optimizerReward(action, data)
+    if not optimizerEnabled or not optimizer or not optimizer.ready or type(data) ~= "table" then return end
+    local category, amount = data.C or data.Category, data.A or data.Amount
+    local t = optimizer.totals
+    t.packets += 1
+    if category == "Honey" and optimizerNumber(amount) and amount >= 0 then
+        if action == "Give" then t.honeyGiven += amount
+        elseif action == "Take" then t.honeyTaken += amount end
+    elseif action == "Give" and category == "Pollen" then
+        local raw = data.R or data.RawAmount
+        if optimizerNumber(raw) and raw >= 0 then
+            t.pollenRaw += raw
+            if rewardTags(data)["Duped Ability"] then t.dupedRaw += raw end
+        end
+    end
+end
+function optimizerProfile()
+    if os.clock() < optimizer.nextProfile then return optimizer.profile end
+    optimizer.nextProfile = os.clock() + 10
+    local settings = {}
+    for key, value in pairs(DRXQNHUI and DRXQNHUI.flagValues or {}) do
+        local lower = string.lower(tostring(key))
+        -- Explicit farming-related names only. Never persist webhook URLs, tokens or credentials.
+        if string.find(lower, "farm", 1, true) or string.find(lower, "precise", 1, true)
+            or string.find(lower, "petal", 1, true) or string.find(lower, "priority", 1, true)
+            or string.find(lower, "weight", 1, true) or string.find(lower, "convert", 1, true)
+            or string.find(lower, "scorch", 1, true) or string.find(lower, "xflame", 1, true)
+            or string.find(lower, "boost", 1, true) or string.find(lower, "token", 1, true)
+            or string.find(lower, "stand", 1, true) or string.find(lower, "smiley", 1, true)
+            or string.find(lower, "field", 1, true) or string.find(lower, "speed", 1, true)
+            or string.find(lower, "flame", 1, true) then
+            if not string.find(lower, "webhook", 1, true) and not string.find(lower, "url", 1, true)
+                and not string.find(lower, "secret", 1, true) and not string.find(lower, "password", 1, true) then
+                if type(value) == "boolean" or optimizerNumber(value) then settings[key] = value
+                elseif type(value) == "string" and #value < 100 and not string.find(value, "://", 1, true) then settings[key] = value end
+            end
+        end
+    end
+    local build = { status = "unavailable" }
+    local ok, result = pcall(function()
+        local module = game:GetService("ReplicatedStorage"):FindFirstChild("ClientStatCache")
+        if not module then return nil end
+        return require(module):Get()
+    end)
+    if ok and type(result) == "table" then
+        build.status = "partial client snapshot"
+        build.hive = {}
+        for x, column in pairs(result.Honeycomb or {}) do
+            if type(column) == "table" then for y, bee in pairs(column) do
+                if type(bee) == "table" and bee.Type then
+                    build.hive[tostring(x) .. ":" .. tostring(y)] = optimizerCopy({ Type = bee.Type, Lvl = bee.Lvl,
+                        Traits = bee.Traits, Mutas = bee.Mutas, Equips = bee.Equips })
+                end
+            end end
+        end
+        for _, key in ipairs({ "EquippedCollector", "EquippedBackpack", "EquippedSprinkler", "Accessories", "Amulets" }) do
+            if result[key] ~= nil then build[key] = optimizerCopy(result[key]) end
+        end
+        optimizer.modifiers = { sampledAt = os.time() }
+        pcall(function()
+            local mods = require(game.ReplicatedStorage.StatModifiers)
+            for _, key in ipairs({ "PollenBonus", "PollenValue", "CriticalChance", "CriticalPower", "SuperCritChance", "SuperCritPower", "PollenConversion" }) do
+                local resolved, value = pcall(mods.Resolve, result, nil, key, "_")
+                if resolved and optimizerNumber(value) then optimizer.modifiers[key] = value end
+            end
+            for _, color in ipairs({ "Red", "White", "Blue" }) do
+                local value = mods.Resolve(result, nil, "PollenBonus", mods.ParamsTag({ Color = color }))
+                if optimizerNumber(value) then optimizer.modifiers[color .. "Pollen"] = value end
+            end
+        end)
+        pcall(function()
+            local drives = require(game.ReplicatedStorage.DigitalBeeConstants)
+            build.drives = {}
+            for _, name in ipairs({ "RedDrive", "BlueDrive", "WhiteDrive", "GlitchedDrive" }) do
+                build.drives[name] = drives.GetDriveEnhancementCount(result, name)
+            end
+        end)
+    end
+    local profile = { settings = settings, build = build, schema = "observer-1" }
+    local canonical = optimizerCanonical(profile)
+    local id = optimizerHash(canonical)
+    -- Detect a hash collision rather than merging distinct builds.
+    while optimizer.profiles[id] and optimizerCanonical(optimizer.profiles[id]) ~= canonical do id ..= "x" end
+    if not optimizer.profiles[id] then
+        local count = 0; for _ in pairs(optimizer.profiles) do count += 1 end
+        if count >= 32 then
+            local oldest = optimizer.history[1] and optimizer.history[1].profile or next(optimizer.profiles)
+            optimizer.profiles[oldest] = nil
+            for index = #optimizer.history, 1, -1 do
+                if optimizer.history[index].profile == oldest then table.remove(optimizer.history, index) end
+            end
+        end
+        optimizer.profiles[id] = profile
+    end
+    optimizer.profile = id
+    return id
+end
+function optimizerSnapshot()
+    local state = ai and ai.state or {}
+    local core = player:FindFirstChild("CoreStats")
+    local honey = core and core:FindFirstChild("Honey")
+    local pollen = core and core:FindFirstChild("Pollen")
+    local humanoid, root = getCharacter()
+    local buffs = {}
+    for name, buff in pairs(activeByName or {}) do
+        local seconds = ai.buffSecondsLeft(name)
+        buffs[name] = { stacks = buffStacks(name), seconds = optimizerNumber(seconds) and seconds or nil }
+    end
+    local pct = state.pollen and state.pollen.percent
+    local active = autoFarm == true and not stopEverything and root ~= nil and humanoid ~= nil and humanoid.Health > 0
+    local row = { at = os.time(), clock = os.clock(), profile = optimizerProfile(), field = activeFarmFieldName(),
+        boost = boostMode == true, active = active, converting = convertingHome == true,
+        action = optimizer.action, reason = string.sub(optimizer.reason, 1, 180),
+        honey = honey and optimizerNumber(honey.Value) and honey.Value or nil,
+        pollen = pollen and optimizerNumber(pollen.Value) and pollen.Value or nil,
+        bagPercent = optimizerNumber(pct) and pct or nil, buffs = buffs,
+        tokens = state.tokens and state.tokens.count, dupes = state.duped and state.duped.count,
+        flames = state.flames and state.flames.count, heat = state.flameHeat and state.flameHeat.percent,
+        preciseGoal = currentGoal(), totals = table.clone(optimizer.totals), modifiers = optimizer.modifiers,
+        petalRoutePoints = petalRoute and petalRoute.points and #petalRoute.points or 0,
+        planterTrip = planterPlacementTrip ~= nil or planterClaimPending ~= nil,
+        combat = combatCurrent and combatCurrent.kind or nil,
+        tokenTargetId = lockedFarmToken and tokenIdByPart and tokenIdByPart[lockedFarmToken] or nil }
+    if root then
+        row.position = { x = root.Position.X, y = root.Position.Y, z = root.Position.Z }
+        row.actualField = "Outside fields"
+        for _, zone in ipairs(flowerZones:GetChildren()) do
+            if isInsideField(root.Position, zone) then row.actualField = zone.Name; break end
+        end
+    end
+    return row
+end
+function optimizerClose(partial)
+    local w = optimizer.window
+    if not w or w.seconds <= 0 then optimizer.window = nil; return end
+    w.partial = partial == true
+    w.eligible = not partial and not w.mixed and not w.gap and w.honeyReadable
+        and w.activeSeconds >= 55 and w.seconds >= 59
+    if w.honeyReadable then w.netHoneyPerHour = w.netHoney * 3600 / w.seconds end
+    w.pendingPollenChange = w.startPollen and w.endPollen and (w.endPollen - w.startPollen) or nil
+    table.insert(optimizer.history, w)
+    while #optimizer.history > 300 do table.remove(optimizer.history, 1) end
+    optimizer.window = nil
+end
+function optimizerObserve(row)
+    local previous = optimizer.previous
+    optimizer.previous = row
+    table.insert(optimizer.recent, row)
+    while #optimizer.recent > 120 do table.remove(optimizer.recent, 1) end
+    if not previous then return end
+    local dt = row.clock - previous.clock
+    if dt <= 0 then return end
+    if not optimizer.window then
+        optimizer.window = { at = previous.at, profile = previous.profile, field = previous.field,
+            sessionId = optimizer.sessionId,
+            boost = previous.boost, seconds = 0, activeSeconds = 0, conversionSeconds = 0,
+            fullBagSeconds = 0, scorchSeconds = 0, stillSeconds = 0, distance = 0,
+            netHoney = 0, honeyReadable = true, actions = {}, buffs = {},
+            startPollen = previous.pollen, givenHoney = 0, spentHoney = 0, rawPollen = 0, dupedPollen = 0 }
+    end
+    local w = optimizer.window
+    w.seconds += dt
+    if dt > 3 then w.gap = true end
+    if row.profile ~= w.profile or previous.profile ~= w.profile or row.field ~= w.field
+        or previous.field ~= w.field or row.boost ~= w.boost or previous.boost ~= w.boost then w.mixed = true end
+    if row.honey ~= nil and previous.honey ~= nil then w.netHoney += row.honey - previous.honey else w.honeyReadable = false end
+    w.endPollen = row.pollen
+    for target, source in pairs({ givenHoney = "honeyGiven", spentHoney = "honeyTaken", rawPollen = "pollenRaw", dupedPollen = "dupedRaw" }) do
+        w[target] += math.max(0, row.totals[source] - previous.totals[source])
+    end
+    if dt <= 3 then
+        if previous.active then w.activeSeconds += dt end
+        if previous.converting then w.conversionSeconds += dt end
+        if previous.bagPercent and previous.bagPercent >= 99 then w.fullBagSeconds += dt end
+        local scorch = previous.buffs["Scorching Star"]
+        if scorch and scorch.stacks > 0 then w.scorchSeconds += dt end
+        w.actions[previous.action] = (w.actions[previous.action] or 0) + dt
+        for name, buff in pairs(previous.buffs) do
+            local range = w.buffs[name] or { min = buff.stacks, max = buff.stacks, secondsPresent = 0 }
+            range.min = math.min(range.min, buff.stacks); range.max = math.max(range.max, buff.stacks)
+            if buff.stacks > 0 then range.secondsPresent += dt end
+            w.buffs[name] = range
+        end
+        if row.position and previous.position then
+            local a, b = row.position, previous.position
+            local distance = math.sqrt((a.x-b.x)^2 + (a.y-b.y)^2 + (a.z-b.z)^2)
+            w.distance += distance
+            if distance < 0.5 then w.stillSeconds += dt end
+        end
+    end
+    if w.seconds >= 60 then optimizerClose(false); optimizer.dirty = true end
+end
+function optimizerPayload()
+    return { version = 1, userId = player.UserId, username = player.Name, savedAt = os.time(),
+        mode = "observation only", history = optimizer.history, profiles = optimizer.profiles, recent = optimizer.recent,
+        sessionId = optimizer.sessionId, server = game.JobId,
+        missing = { "server flower state", "unattributed reward causes", "balloon stored value", "material value" } }
+end
+function optimizerSave()
+    if not optimizer.ready then return end
+    if type(writefile) ~= "function" then optimizer.storage = "Memory only: executor file writing unavailable"; return end
+    local ok, err = pcall(function()
+        if type(makefolder) == "function" then pcall(makefolder, "TokenHub") end
+        local encoded = HttpService:JSONEncode(optimizerPayload())
+        while #encoded > 2500000 and (#optimizer.recent > 0 or #optimizer.history > 1) do
+            if #optimizer.recent > 0 then
+                for _ = 1, math.max(1, math.floor(#optimizer.recent / 2)) do table.remove(optimizer.recent, 1) end
+            else
+                for _ = 1, math.min(30, #optimizer.history - 1) do table.remove(optimizer.history, 1) end
+            end
+            encoded = HttpService:JSONEncode(optimizerPayload())
+        end
+        if #encoded > 2500000 then error("Profile data exceeds storage limit") end
+        writefile(optimizer.path, encoded)
+    end)
+    optimizer.storage = ok and "Saved locally" or "Save failed; observations kept in memory"
+    if not ok then diagnosticLog("optimizer-save", "Optimiser save failed | " .. tostring(err), 60) end
+    optimizer.dirty = not ok
+end
+function optimizerLoad()
+    optimizer.path = "TokenHub/Optimizer_" .. tostring(player.UserId) .. ".json"
+    if type(readfile) == "function" and type(isfile) == "function" and isfile(optimizer.path) then
+        local ok, data = pcall(function()
+            local raw = readfile(optimizer.path)
+            if #raw > 3000000 then error("History exceeds size limit") end
+            return HttpService:JSONDecode(raw)
+        end)
+        if ok and type(data) == "table" and data.version == 1 and data.userId == player.UserId
+            and type(data.history) == "table" and type(data.profiles) == "table" then
+            for _, row in ipairs(data.history) do
+                if type(row) == "table" and optimizerNumber(row.seconds) and row.seconds > 0
+                    and type(row.field) == "string" and type(row.profile) == "string"
+                    and type(data.profiles[row.profile]) == "table" then
+                    table.insert(optimizer.history, row)
+                    optimizer.profiles[row.profile] = data.profiles[row.profile]
+                end
+            end
+            while #optimizer.history > 300 do table.remove(optimizer.history, 1) end
+        else
+            -- Preserve the unreadable original; start a separate recovery file.
+            optimizer.path = "TokenHub/Optimizer_" .. tostring(player.UserId) .. "_" .. tostring(os.time()) .. ".json"
+        end
+    end
+    optimizer.ready = true
+    optimizer.storage = type(writefile) == "function" and "Ready to save locally" or "Memory only"
+end
+function optimizerReadout()
+    local lines = { "Observation only • strategy changes are off",
+        optimizerEnabled and "Recording about once per second" or "Recording paused", optimizer.storage,
+        tostring(#optimizer.history) .. " saved windows (maximum 300)" }
+    local seconds, honey, count = 0, 0, 0
+    for _, row in ipairs(optimizer.history) do
+        if row.eligible == true and row.profile == optimizer.profile and row.field == activeFarmFieldName()
+            and row.boost == (boostMode == true) and optimizerNumber(row.netHoney) and optimizerNumber(row.seconds) then
+            seconds += row.seconds; honey += row.netHoney; count += 1
+        end
+    end
+    if count >= 5 then
+        table.insert(lines, "Observed baseline: " .. formatAbbrev(honey * 3600 / seconds) .. " net honey/hour across " .. count .. " matching windows")
+    else
+        table.insert(lines, "Baseline: " .. count .. "/5 eligible windows with this field, settings and build")
+    end
+    table.insert(lines, "Conditions are recorded; results do not prove which action caused honey.")
+    table.insert(lines, "Balloon backlog and later conversion are not valued yet.")
+    return table.concat(lines, "\n")
+end
+
 function buildStatsText()
     readMeters()
     local guard = 0
@@ -5859,6 +6234,7 @@ function drxRefreshTabCanvas(tab)
 end
 
 function drxSaveConfiguration()
+    if optimizer then optimizer.nextProfile = 0 end
     if not DRXQNHUI.loaded or DRXQNHUI.saveQueued then return end
     DRXQNHUI.saveQueued = true
     task.delay(0.45, function()
@@ -6947,6 +7323,7 @@ function consoleBody()
 end
 
 function explainDecision(action, reason)
+    if optimizer then optimizer.action = tostring(action); optimizer.reason = tostring(reason) end
     local message = tostring(action) .. " | " .. tostring(reason)
     if decisionLast == message then return end
     decisionLast = message
@@ -8871,6 +9248,24 @@ sessionReadout = SessionTab:CreateParagraph({
     Content = "Waiting for the honey meter"
 })
 
+StatsTab:CreateSection("Honey Optimiser")
+StatsTab:CreateToggle({ Name = "Record Optimiser Observations", CurrentValue = true,
+    Flag = "OptimizerRecord", Callback = function(value)
+        optimizerEnabled = value
+        if not value then
+            optimizerClose(true); optimizer.previous = nil
+            task.spawn(optimizerSave)
+        end
+    end })
+optimizerReadoutControl = StatsTab:CreateParagraph({ Title = "Honey Optimiser", Content = "Starting observation baseline" })
+StatsTab:CreateButton({ Name = "Save Optimiser Observations", Callback = function() task.spawn(optimizerSave) end })
+StatsTab:CreateButton({ Name = "Export Optimiser Observations", Callback = function()
+    local copy = setclipboard or toclipboard
+    if type(copy) ~= "function" then consoleLog("Clipboard unavailable"); return end
+    local ok = pcall(copy, HttpService:JSONEncode(optimizerPayload()))
+    consoleLog(ok and "Optimiser observations copied" or "Could not copy optimiser observations")
+end })
+
 SessionTab:CreateSection("Honey Breakdown")
 
 honeyBreakdownReadout = SessionTab:CreateParagraph({
@@ -8896,23 +9291,6 @@ bagWasteReadout = SessionTab:CreateParagraph({
 })
 
 VisualsTab:CreateSection("Tokens")
-
-smileAssumedFlowerUnits = 1
-VisualsTab:CreateSlider({ Name = "Assumed Smile Flower Units", Range = { 1, 1000 },
-    Increment = 1, Suffix = " units", CurrentValue = 1, Flag = "SmileAssumedFlowerUnits",
-    Callback = function(value) smileAssumedFlowerUnits = value end })
-VisualsTab:CreateParagraph({ Title = "Smile estimate assumptions",
-    Content = "One unit is one base gather unit in this model, not a measured flower count. Colors are separate scenarios. Live bee stats and buffs are included; flower tiers, random coverage and rewards from activated dupes are unknown." })
-showSmileyPredictions = true
-VisualsTab:CreateToggle({ Name = "Show Smiley Predictions", CurrentValue = true,
-    Flag = "ShowSmileyPredictions", Callback = function(value)
-        showSmileyPredictions = value
-        if not value then
-            local folder = workspace:FindFirstChild("SmileyPredictionEsp")
-            if folder then folder:Destroy() end
-        end
-    end })
-
 
 VisualsTab:CreateToggle({
     Name = "Highlights",
@@ -10625,6 +11003,7 @@ function recordHoneyGrant(data)
 end
 
 function noteHoneyPack(action, data)
+    if optimizerReward then pcall(optimizerReward, action, data) end
     if action ~= "Give" then dupedPollenStats.ignored += 1; return end
     if type(data) ~= "table" then dupedPollenStats.ignored += 1; return end
     -- No packet reward ID is supplied. Equal-valued grants are legitimate
@@ -10733,142 +11112,6 @@ function dupedHoneyText()
         stats.events, stats.ignored, stats.missingRaw))
     return table.concat(lines, "\n")
 end
--- Formula model, not a reconstruction of ServerStorage.DigitalBeeUtils.
--- Verified: GetGatherAmounts, crit powers, modifier resolver, Smile's described
--- 50% gather amount and +50% per activated dupe. Assumptions: modifier groups
--- multiply, every visible live dupe activates, coverage is user-supplied, and
--- base instant conversion is 50% (100% for super crit). No triggered dupe rewards,
--- flower tiers, flower depletion, stamps, or unreplicated server bonuses included.
-smileFormulaModules = nil
-smileFormulaNextAt = 0
-smileFormulaInputs = nil
-smileFormulaError = nil
-function smileFinite(value)
-    return type(value) == "number" and value == value and value >= 0 and value < math.huge
-end
-function smileScenario(gather, bonus, dupes, crit, super, honeyValue, coverage)
-    local pollen = gather * 0.5 * (1 + 0.5 * dupes) * bonus * coverage
-    return { pollen = pollen, normal = pollen * 0.5 * honeyValue,
-        crit = pollen * crit * 0.5 * honeyValue,
-        super = pollen * crit * super * honeyValue }
-end
-function smileRefreshFormulaInputs()
-    if os.clock() < smileFormulaNextAt then return smileFormulaInputs, smileFormulaError end
-    smileFormulaNextAt = os.clock() + 1
-    local ok, result = pcall(function()
-        if not smileFormulaModules then
-            local storage = game:GetService("ReplicatedStorage")
-            local modules = {}
-            for key, name in pairs({ stats = "ClientStatCache", bee = "BeeStats",
-                hive = "HoneycombFileTools", modifiers = "StatModifiers" }) do
-                local module = storage:FindFirstChild(name)
-                if not module then error(name .. " unavailable") end
-                modules[key] = require(module)
-            end
-            smileFormulaModules = modules
-        end
-        local m = smileFormulaModules
-        local stats = m.stats:Get()
-        if type(stats) ~= "table" or type(stats.Honeycomb) ~= "table"
-            or type(stats.Modifiers) ~= "table" then error("Hive or live modifiers unavailable") end
-        local bee = m.hive.GetBeeFileOfType(stats.Honeycomb, "Digital")
-        if type(bee) ~= "table" then error("Digital Bee data unavailable") end
-        -- Passing false avoids adding the Bee Gather tag to an ability reward.
-        local powers, multipliers = m.bee.GetGatherAmounts(bee, stats, nil, false)
-        local crit = m.bee.GetCriticalPower(bee, stats)
-        local super = m.bee.GetSuperCritPower(bee, stats)
-        if not smileFinite(crit) or crit < 1 or not smileFinite(super) or super < 1 then
-            error("Critical power data unavailable")
-        end
-        local tags = { "Smile", "Bee Ability", "Event Bee Ability", "Bee", "Digital Bee", "Event Bee", "Colorless Bee" }
-        table.insert(tags, m.bee.HasTrait(bee, "Gifted") and "Gifted Bee" or "Ungifted Bee")
-        local function resolve(name, params)
-            local value = m.modifiers.Resolve(stats, nil, name, params and m.modifiers.ParamsTag(params) or "_")
-            if not smileFinite(value) then error(name .. " unavailable") end
-            return value
-        end
-        local global = resolve("PollenBonus")
-        for _, tag in ipairs(tags) do global *= resolve("PollenBonus", { Tag = tag }) end
-        local input = { colors = {}, fields = {}, crit = crit, super = super,
-            honeyValue = resolve("PollenValue"), level = bee.Lvl }
-        for _, color in ipairs({ "Red", "White", "Blue" }) do
-            if not smileFinite(powers[color]) or not smileFinite(multipliers[color]) then
-                error("Digital Bee gather amount unavailable")
-            end
-            input.colors[color] = { gather = powers[color] * multipliers[color],
-                bonus = global * resolve("PollenBonus", { Color = color }) }
-        end
-        local field = activeFarmFieldName()
-        if field then input.fields[field] = resolve("PollenBonus", { Zone = field }) end
-        return input
-    end)
-    smileFormulaInputs = ok and result or nil
-    smileFormulaError = ok and nil or tostring(result)
-    if not ok then diagnosticLog("smile-formula", "Smiley estimate unavailable | " .. tostring(result), 10) end
-    return smileFormulaInputs, smileFormulaError
-end
-function smileyPredictionText(field)
-    local input = smileRefreshFormulaInputs()
-    if not input or input.fields[field] == nil then
-        return "SMILE ESTIMATE\nWaiting for live Digital Bee stats\nSee Debug for the missing input"
-    end
-    local zone = flowerZones:FindFirstChild(field)
-    local dupes = 0
-    for _, entry in pairs(dupedTokens) do
-        if entry.name ~= "Smiley" and entry.pos and not dupedExpired(entry)
-            and zone and isInsideField(entry.pos, zone) then dupes += 1 end
-    end
-    local coverage = math.clamp(tonumber(smileAssumedFlowerUnits) or 1, 1, 1000)
-    local lines = { string.format("SMILE HONEY MODEL • Lvl %s • %d dupes", tostring(input.level), dupes),
-        string.format("%d assumed base flower units • Normal / Crit / Super", coverage) }
-    for _, color in ipairs({ "Red", "White", "Blue" }) do
-        local row = input.colors[color]
-        local model = smileScenario(row.gather, row.bonus * input.fields[field], dupes,
-            input.crit, input.super, input.honeyValue, coverage)
-        if not smileFinite(model.super) then return "SMILE ESTIMATE\nLive calculation unavailable" end
-        table.insert(lines, color .. ": ~" .. formatAbbrev(model.normal) .. " / ~"
-            .. formatAbbrev(model.crit) .. " / ~" .. formatAbbrev(model.super))
-    end
-    table.insert(lines, "Color scenarios; conversion assumed 50% / 50% / 100%")
-    table.insert(lines, "Flower tiers/stamps and triggered dupe rewards excluded")
-    return table.concat(lines, "\n")
-end
-function drawSmileyPredictions()
-    local folder = workspace:FindFirstChild("SmileyPredictionEsp")
-    if not showSmileyPredictions then if folder then folder:Destroy() end; return end
-    if not folder then folder = Instance.new("Folder"); folder.Name = "SmileyPredictionEsp"; folder.Parent = workspace end
-    local seen, textByField = {}, {}
-    for id, entry in pairs(dupedTokens) do
-        if entry.name == "Smiley" and entry.pos and not dupedExpired(entry) then
-            local field = nil
-            for _, zone in ipairs(flowerZones:GetChildren()) do
-                if isInsideField(entry.pos, zone) then field = zone.Name; break end
-            end
-            if field == activeFarmFieldName() then
-                seen[id] = true
-                local anchor = folder:FindFirstChild(id)
-                if not anchor then
-                    anchor = Instance.new("Part"); anchor.Name = id; anchor.Size = Vector3.new(0.1, 0.1, 0.1)
-                    anchor.Anchored = true; anchor.Transparency = 1
-                    anchor.CanCollide = false; anchor.CanTouch = false; anchor.CanQuery = false; anchor.Parent = folder
-                    local gui = Instance.new("BillboardGui"); gui.Name = "Prediction"; gui.Adornee = anchor
-                    gui.Size = UDim2.fromOffset(430, 138); gui.StudsOffset = Vector3.new(0, 4, 0)
-                    gui.AlwaysOnTop = true; gui.MaxDistance = 160; gui.Parent = anchor
-                    local label = Instance.new("TextLabel"); label.Name = "Text"; label.Size = UDim2.fromScale(1, 1)
-                    label.BackgroundColor3 = Color3.fromRGB(23, 18, 32); label.BackgroundTransparency = 0.15
-                    label.TextColor3 = Color3.fromRGB(238, 225, 255); label.TextSize = 14; label.Font = Enum.Font.GothamMedium
-                    label.Parent = gui
-                    local corner = Instance.new("UICorner"); corner.CornerRadius = UDim.new(0, 8); corner.Parent = label
-                end
-                anchor.Position = entry.pos
-                textByField[field] = textByField[field] or smileyPredictionText(field)
-                anchor.Prediction.Text.Text = textByField[field]
-            end
-        end
-    end
-    for _, anchor in ipairs(folder:GetChildren()) do if not seen[anchor.Name] then anchor:Destroy() end end
-end
-
 function bagWasteText()
     local full = pollenFullState()
     local state = "Bag state unavailable"
@@ -13651,13 +13894,13 @@ tokenHubConnect(RunService.Heartbeat, function(delta)
 
     if os.clock() - lastReadout > 0.5 and not readoutJobs then
         lastReadout = os.clock()
-        pcall(drawSmileyPredictions)
         if not paragraphsReady then
             ai.repairParagraphs()
             paragraphsReady = true
         end
         readoutJobs = {
             { sessionReadout, "Honey Report", buildStatsText },
+            { optimizerReadoutControl, "Honey Optimiser", optimizerReadout },
             { honeyBreakdownReadout, "Honey Breakdown", honeyBreakdownText },
             { dupedHoneyReadout, "Duped Pollen", dupedHoneyText },
             { bagWasteReadout, "Full Bag Waste", bagWasteText },
@@ -13724,3 +13967,29 @@ tokenHubConnect(RunService.Heartbeat, function(delta)
     reportSlowBlocks(os.clock())
 end)
 
+
+-- Sampling and disk work run outside the movement heartbeat. One bounded worker.
+task.spawn(function()
+    local ok, err = pcall(optimizerLoad)
+    if not ok then
+        optimizer.storage = "History load failed; recording unavailable"
+        diagnosticLog("optimizer-load", tostring(err), 60)
+        return
+    end
+    local lastSave = os.clock()
+    while tokenHubAlive do
+        if optimizerEnabled then
+            local sampled, failure = pcall(function() optimizerObserve(optimizerSnapshot()) end)
+            if not sampled then
+                optimizer.previous = nil
+                if optimizer.window then optimizer.window.gap = true end
+                diagnosticLog("optimizer-sample", "Optimiser sample unavailable | " .. tostring(failure), 30)
+            end
+        end
+        if os.clock() - lastSave >= 60 then
+            if optimizer.dirty then optimizerSave() end
+            lastSave = os.clock()
+        end
+        task.wait(1)
+    end
+end)
