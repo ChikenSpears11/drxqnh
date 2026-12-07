@@ -3,6 +3,10 @@ local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
 local Settings = UserSettings():GetService("UserGameSettings")
 local LocalPlayer = Players.LocalPlayer
+while not LocalPlayer do
+    Players:GetPropertyChangedSignal("LocalPlayer"):Wait()
+    LocalPlayer = Players.LocalPlayer
+end
 local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
 
 -- Re-running the script removes the previous overlay and its input connection.
@@ -82,6 +86,18 @@ local function TrySetting(name, callback)
     return success
 end
 
+local function MuteMasterVolume(reportFailure)
+    local success, err = pcall(function()
+        Settings.MasterVolume = 0
+    end)
+    if not success and type(sethiddenproperty) == "function" then
+        success, err = pcall(sethiddenproperty, Settings, "MasterVolume", 0)
+    end
+    if not success and reportFailure then
+        warn("[PerformanceSettings] master volume: " .. tostring(err))
+    end
+end
+
 local function ApplySettings()
     TrySetting("saved graphics quality", function()
         Settings.SavedQualityLevel = Enum.SavedQualitySetting.QualityLevel1
@@ -92,18 +108,7 @@ local function ApplySettings()
         settings().Rendering.QualityLevel = Enum.QualityLevel.Level01
     end)
 
-    TrySetting("master volume", function()
-        local success = pcall(function()
-            Settings.MasterVolume = 0
-        end)
-        if not success then
-            if type(sethiddenproperty) ~= "function" then
-                error("MasterVolume is restricted and sethiddenproperty is unavailable; direct audio muting remains active")
-            end
-            -- Madium documents this API for properties unavailable through Lua.
-            sethiddenproperty(Settings, "MasterVolume", 0)
-        end
-    end)
+    MuteMasterVolume(true)
 
     local renderingChanged = TrySetting("3D rendering", function()
         RunService:Set3dRenderingEnabled(not performanceMode)
@@ -143,6 +148,27 @@ overlay.Destroying:Connect(function()
 end)
 
 ApplySettings()
+
+-- Client settings may finish loading after the initial execution.
+-- Retry only audio frequently; keep rendering/FPS tied to the E toggle.
+task.spawn(function()
+    while alive do
+        MuteMasterVolume(false)
+        task.wait(1)
+    end
+end)
+
+task.spawn(function()
+    if not game:IsLoaded() then
+        game.Loaded:Wait()
+    end
+    if alive then
+        ApplySettings()
+        for _, instance in ipairs(game:GetDescendants()) do
+            WatchAudio(instance)
+        end
+    end
+end)
 
 task.spawn(function()
     while alive do
