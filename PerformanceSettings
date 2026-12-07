@@ -1,26 +1,105 @@
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
 local Settings = UserSettings():GetService("UserGameSettings")
+local LocalPlayer = Players.LocalPlayer
+local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
+
+-- Re-running the script removes the previous overlay and its input connection.
+local previousGui = PlayerGui:FindFirstChild("PerformanceSettingsOverlay")
+if previousGui then
+    previousGui:Destroy()
+end
+
+local overlay = Instance.new("ScreenGui")
+overlay.Name = "PerformanceSettingsOverlay"
+overlay.ResetOnSpawn = false
+overlay.IgnoreGuiInset = true
+overlay.DisplayOrder = 1000
+overlay.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+
+local username = Instance.new("TextLabel")
+username.Name = "Username"
+username.AnchorPoint = Vector2.new(0.5, 0.5)
+username.Position = UDim2.fromScale(0.5, 0.5)
+username.Size = UDim2.new(0.9, 0, 0, 100)
+username.BackgroundTransparency = 1
+username.Font = Enum.Font.GothamBold
+username.Text = LocalPlayer.Name
+username.TextColor3 = Color3.new(1, 1, 1)
+username.TextStrokeColor3 = Color3.new(0, 0, 0)
+username.TextStrokeTransparency = 0.2
+username.TextScaled = true
+username.Parent = overlay
+
+local textSize = Instance.new("UITextSizeConstraint")
+textSize.MinTextSize = 24
+textSize.MaxTextSize = 64
+textSize.Parent = username
+overlay.Parent = PlayerGui
+
+local performanceMode = true
+local alive = true
+
+local function TrySetting(name, callback)
+    local success, err = pcall(callback)
+    if not success then
+        warn("[PerformanceSettings] " .. name .. ": " .. tostring(err))
+    end
+    return success
+end
 
 local function ApplySettings()
-    pcall(function()
-        Settings.SavedQualityLevel =
-            Enum.SavedQualitySetting.QualityLevel1
+    TrySetting("saved graphics quality", function()
+        Settings.SavedQualityLevel = Enum.SavedQualitySetting.QualityLevel1
     end)
 
-    pcall(function()
-        if setfpscap then
-            setfpscap(60)
-        end
+    -- Apply the live renderer setting as well as the saved menu preference.
+    TrySetting("active graphics quality", function()
+        settings().Rendering.QualityLevel = Enum.QualityLevel.Level01
     end)
 
-    pcall(function()
+    TrySetting("master volume", function()
         Settings.MasterVolume = 0
     end)
+
+    local renderingChanged = TrySetting("3D rendering", function()
+        RunService:Set3dRenderingEnabled(not performanceMode)
+    end)
+    overlay.Enabled = performanceMode and renderingChanged
+
+    TrySetting("FPS cap", function()
+        if type(setfpscap) == "function" then
+            -- Zero removes the executor FPS cap.
+            setfpscap(performanceMode and 60 or 0)
+        else
+            error("setfpscap is unavailable in this environment")
+        end
+    end)
 end
+
+local inputConnection = UserInputService.InputBegan:Connect(function(input, gameProcessedEvent)
+    if gameProcessedEvent or UserInputService:GetFocusedTextBox() then
+        return
+    end
+    if input.KeyCode == Enum.KeyCode.E then
+        performanceMode = not performanceMode
+        ApplySettings()
+    end
+end)
+
+overlay.Destroying:Connect(function()
+    alive = false
+    inputConnection:Disconnect()
+end)
 
 ApplySettings()
 
 task.spawn(function()
-    while task.wait(60) do
-        ApplySettings()
+    while alive do
+        task.wait(60)
+        if alive then
+            ApplySettings()
+        end
     end
 end)
