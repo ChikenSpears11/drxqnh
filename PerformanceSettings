@@ -93,7 +93,16 @@ local function ApplySettings()
     end)
 
     TrySetting("master volume", function()
-        Settings.MasterVolume = 0
+        local success = pcall(function()
+            Settings.MasterVolume = 0
+        end)
+        if not success then
+            if type(sethiddenproperty) ~= "function" then
+                error("MasterVolume is restricted and sethiddenproperty is unavailable; direct audio muting remains active")
+            end
+            -- Madium documents this API for properties unavailable through Lua.
+            sethiddenproperty(Settings, "MasterVolume", 0)
+        end
     end)
 
     local renderingChanged = TrySetting("3D rendering", function()
