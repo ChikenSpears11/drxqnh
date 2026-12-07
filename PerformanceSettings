@@ -1,0 +1,26 @@
+local Settings = UserSettings():GetService("UserGameSettings")
+
+local function ApplySettings()
+    pcall(function()
+        Settings.SavedQualityLevel =
+            Enum.SavedQualitySetting.QualityLevel1
+    end)
+
+    pcall(function()
+        if setfpscap then
+            setfpscap(60)
+        end
+    end)
+
+    pcall(function()
+        Settings.MasterVolume = 0
+    end)
+end
+
+ApplySettings()
+
+task.spawn(function()
+    while task.wait(60) do
+        ApplySettings()
+    end
+end)
