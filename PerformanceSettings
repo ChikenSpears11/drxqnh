@@ -22,8 +22,18 @@ overlay.IgnoreGuiInset = true
 overlay.DisplayOrder = 1000
 overlay.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 
+-- Use an explicit background so the username is always the opposite color.
+local background = Instance.new("Frame")
+background.Name = "DisabledRenderingBackground"
+background.Size = UDim2.fromScale(1, 1)
+background.BackgroundColor3 = Color3.new(0, 0, 0)
+background.BorderSizePixel = 0
+background.ZIndex = 1
+background.Parent = overlay
+
 local username = Instance.new("TextLabel")
 username.Name = "Username"
+username.ZIndex = 2
 username.AnchorPoint = Vector2.new(0.5, 0.5)
 username.Position = UDim2.fromScale(0.5, 0.5)
 username.Size = UDim2.new(0.9, 0, 0, 100)
