@@ -40,6 +40,39 @@ overlay.Parent = PlayerGui
 
 local performanceMode = true
 local alive = true
+local muteConnections = {}
+
+-- MasterVolume is restricted on some clients. Mute audio objects directly too,
+-- including sounds created later or whose volume is changed by game scripts.
+local function WatchAudio(instance)
+    if not (instance:IsA("Sound") or instance:IsA("AudioPlayer") or instance:IsA("SoundGroup")) then
+        return
+    end
+    if muteConnections[instance] then
+        return
+    end
+
+    local function Mute()
+        if alive and instance.Volume ~= 0 then
+            instance.Volume = 0
+        end
+    end
+
+    local volumeConnection = instance:GetPropertyChangedSignal("Volume"):Connect(Mute)
+    local destroyConnection
+    destroyConnection = instance.Destroying:Connect(function()
+        volumeConnection:Disconnect()
+        destroyConnection:Disconnect()
+        muteConnections[instance] = nil
+    end)
+    muteConnections[instance] = { volumeConnection, destroyConnection }
+    Mute()
+end
+
+local audioAddedConnection = game.DescendantAdded:Connect(WatchAudio)
+for _, instance in ipairs(game:GetDescendants()) do
+    WatchAudio(instance)
+end
 
 local function TrySetting(name, callback)
     local success, err = pcall(callback)
@@ -91,6 +124,13 @@ end)
 overlay.Destroying:Connect(function()
     alive = false
     inputConnection:Disconnect()
+    audioAddedConnection:Disconnect()
+    for _, connections in pairs(muteConnections) do
+        for _, connection in ipairs(connections) do
+            connection:Disconnect()
+        end
+    end
+    table.clear(muteConnections)
 end)
 
 ApplySettings()
