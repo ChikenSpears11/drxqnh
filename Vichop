@@ -350,7 +350,7 @@ if savedStatsOk and typeof(savedStats) == "string" then
     end)
     if decodedOk and type(decoded) == "table" then
         for _, key in ipairs({ "kills", "arrivals", "killsTotal", "arrivalsTotal",
-            "verifiedStingers", "lastArrivalId",
+            "lastArrivalId",
             "activeArrivalId", "activeArrivalJob", "activeArrivalKey" }) do
             if decoded[key] ~= nil then startupState.sessionStats[key] = decoded[key] end
         end
@@ -380,6 +380,13 @@ local function stingersForKill(key)
     local tier = math.floor((level - 1) / 3)
     return gifted and (6 + tier * 3) or (1 + tier)
 end
+local function recalculateStingers()
+    local total = 0
+    for key, count in pairs(startupState.sessionStats.kills) do
+        total += stingersForKill(key) * math.max(0, math.floor(tonumber(count) or 0))
+    end
+    startupState.sessionStats.stingersGained = total
+end
 local function expectedArrivalStingers()
     local total = 0
     for key, count in pairs(startupState.sessionStats.arrivals) do
@@ -391,7 +398,7 @@ local function stingersPerHour(stingers)
     local elapsedHours = math.max((os.time() - startupState.sessionStartedAt) / 3600, 1 / 3600)
     return math.floor((math.max(0, tonumber(stingers) or 0) / elapsedHours) * 10 + 0.5) / 10
 end
-startupState.sessionStats.stingersGained = tonumber(startupState.sessionStats.verifiedStingers) or 0
+recalculateStingers()
 startupState.sessionKills = startupState.sessionStats.killsTotal
 local function persistStats()
     local encodedOk, encoded = pcall(function() return HttpService:JSONEncode(startupState.sessionStats) end)
@@ -633,61 +640,6 @@ local function isMain()
     return string.lower(player.Name) == "defnotahaxerlo15"
 end
 
--- Read the displayed inventory quantity. Missing UI or an unreadable row is unknown.
-function startupState.readStingers(openTab)
-    local gui = player:FindFirstChild("PlayerGui")
-    local screen = gui and gui:FindFirstChild("ScreenGui")
-    local menus = screen and screen:FindFirstChild("Menus")
-    if not menus then return end
-    local children = menus:FindFirstChild("Children")
-    local eggs = children and children:FindFirstChild("Eggs")
-    local content = eggs and eggs:FindFirstChild("Content")
-    local rows = content and content:FindFirstChild("EggRows")
-    local visible = rows ~= nil and screen.Enabled
-    local parent = rows
-    while visible and parent and parent ~= screen do
-        if parent:IsA("GuiObject") and not parent.Visible then visible = false end
-        parent = parent.Parent
-    end
-    if not visible then
-        local tabs = menus:FindFirstChild("ChildTabs")
-        local tab = tabs and tabs:FindFirstChild("Eggs Tab")
-        if openTab and tab and tab.AbsoluteSize.X > 0 and type(mousemoveabs) == "function"
-            and type(mouse1click) == "function" and os.clock() >= (startupState.nextInventoryClick or 0) then
-            startupState.nextInventoryClick = os.clock() + 1.5
-            local center = tab.AbsolutePosition + tab.AbsoluteSize / 2 + game:GetService("GuiService"):GetGuiInset()
-            mousemoveabs(center.X, center.Y)
-            task.wait(0.08)
-            mouse1click()
-        end
-        return
-    end
-    for _, row in ipairs(rows:GetChildren()) do
-        local name = row:FindFirstChild("TypeName")
-        if name and name:IsA("TextLabel") and name.Text:lower():match("^%s*stingers?%s*$") then
-            local slot = row:FindFirstChild("EggSlot")
-            local count = slot and slot:FindFirstChild("Count")
-            if count and count:IsA("TextLabel") then
-                return tonumber(count.Text:gsub(",", ""):match("^%s*[xX]?%s*(%d+)%s*$") or "")
-            end
-        end
-    end
-end
-if isMain() then
-    task.spawn(function()
-        while alive do
-            local ok, count = pcall(startupState.readStingers, startupState.inventoryBaseline == nil or startupState.defeatAlertAt ~= nil)
-            if ok and count ~= nil then
-                startupState.inventoryLatest = count
-                if not startupState.defeatAlertAt and (not startupState.huntSawBee or startupState.inventoryBaseline == nil) then
-                    startupState.inventoryBaseline = count
-                end
-            end
-            task.wait(0.25)
-        end
-    end)
-end
-local endNoclip
 local function noteServerAlert(...)
     for index = 1, select("#", ...) do
         local value = select(index, ...)
@@ -698,14 +650,12 @@ local function noteServerAlert(...)
         if isMain() and startupState.huntSawBee and type(value) == "string"
             and string.find(value, "Vicious Bee has been defeated!", 1, true) then
             if not startupState.defeatAlertAt then
-                if endNoclip then endNoclip() end
-                startupState.inventoryLatest = nil
                 startupState.defeatAlertAt = os.clock()
                 startupState.completionStartedAt = startupState.defeatAlertAt
                 startupState.phase = "completion"
                 startupState.encounterResolved = false
-                startupStage("main: Vicious defeat alert received; checking inventory for rewards")
-                setStatus("Vicious defeat alert received. Checking stinger inventory.")
+                startupStage("main: Vicious defeat alert received; waiting 1 second before resolving encounter")
+                setStatus("Vicious defeat alert received. Waiting 1 second before leaving.")
             end
         end
     end
@@ -1234,7 +1184,6 @@ local function applyNoclip(character)
 end
 
 local function beginNoclip()
-    if startupState.defeatAlertAt then return end
     startupState.noclipActive = true
     applyNoclip(player.Character)
     if startupState.noclipConnection then return end
@@ -1243,7 +1192,7 @@ local function beginNoclip()
     end)
 end
 
-endNoclip = function()
+local function endNoclip()
     if not startupState.noclipActive and next(startupState.collideSaved) == nil then return end
     startupState.noclipActive = false
     startupState.noclipBound = nil
@@ -1447,35 +1396,35 @@ local function claimHive(humanoid, root)
     if not hives or not canvases then
         return false
     end
-    local target = startupState.thornGoal
-    if not target then return false end
-    local emptyNumber, pos
-    local bestDistance = math.huge
-    for _, hive in ipairs(hives:GetChildren()) do
-        local number = tonumber(string.match(hive.Name, "%d+"))
-        local owner = hive:FindFirstChild("Owner")
-        local value = owner and owner.Value
-        if number and (not value or value == "") then
-            local canvas = canvases:FindFirstChild("StickerCanvas" .. tostring(number))
-            local surfaces = canvas and canvas:FindFirstChild("PlaceableSurfaces")
-            local circle = surfaces and surfaces:FindFirstChild("NegateCircle")
-            local candidate
-            if circle and circle:IsA("BasePart") then
-                candidate = circle.Position + Vector3.new(0, 3, 0)
-            elseif circle and circle:IsA("Model") then
-                candidate = circle:GetPivot().Position
-            end
-            if candidate then
-                local distance = (candidate - target).Magnitude
-                if distance < bestDistance or (distance == bestDistance and number < emptyNumber) then
-                    emptyNumber, pos, bestDistance = number, candidate, distance
-                end
-            end
+    local emptyNumber = nil
+    local slots = {}
+    for _, child in ipairs(hives:GetChildren()) do
+        local number = tonumber(string.match(child.Name, "%d+"))
+        if number then
+            table.insert(slots, { number = number, owner = child:FindFirstChild("Owner") })
         end
     end
-    if startupState.claimSlot ~= emptyNumber then
-        startupState.claimSlot = emptyNumber
-        startupState.claimArrived = 0
+    table.sort(slots, function(a, b)
+        return a.number < b.number
+    end)
+    for _, slot in ipairs(slots) do
+        local value = slot.owner and slot.owner.Value
+        if value == nil or value == false or value == "" then
+            emptyNumber = slot.number
+            break
+        end
+    end
+    if not emptyNumber then
+        return false
+    end
+    local canvas = canvases:FindFirstChild("StickerCanvas" .. tostring(emptyNumber))
+    local surfaces = canvas and canvas:FindFirstChild("PlaceableSurfaces")
+    local circle = surfaces and surfaces:FindFirstChild("NegateCircle")
+    local pos = nil
+    if circle and circle:IsA("BasePart") then
+        pos = circle.Position + Vector3.new(0, 3, 0)
+    elseif circle and circle.GetPivot then
+        pos = circle:GetPivot().Position
     end
     if not pos then
         return false
@@ -2834,7 +2783,6 @@ tryJoin = function(data)
     end
     startupState.lastTeleport = os.clock()
     startupState.teleportStartedAt = os.clock()
-    startupState.joiningBeeKey = if call.test then nil else viciousKey(call.beeName)
     startupState.teleportPurpose = "call"
     startupState.activeCallKey = call.job .. "|" .. tostring(call.at)
     startupState.serverHopInProgress = false
@@ -3040,7 +2988,7 @@ connect(RunService.Heartbeat, function()
                 return
             end
             if confirmedKill then
-                if os.clock() - startupState.defeatAlertAt >= 5 then
+                if os.clock() - startupState.defeatAlertAt >= 1 then
                     finishHunt = true
                 else
                     return
@@ -3053,21 +3001,15 @@ connect(RunService.Heartbeat, function()
         end
         if finishHunt and not startupState.encounterResolved then
             startupState.encounterResolved = true
-            local reward = 0
-            if confirmedKill and startupState.inventoryBaseline and startupState.inventoryLatest then
-                reward = math.max(0, startupState.inventoryLatest - startupState.inventoryBaseline)
-            end
-            if confirmedKill then startupState.inventoryBaseline = startupState.inventoryLatest end
-            if reward > 0 then
+            if confirmedKill then
                 startupState.sessionKills += 1
                 startupState.sessionStats.killsTotal = startupState.sessionKills
                 startupState.sessionStats.kills[startupState.lastBeeKey] = (tonumber(startupState.sessionStats.kills[startupState.lastBeeKey]) or 0) + 1
-                startupState.sessionStats.stingersGained += reward
-                startupState.sessionStats.verifiedStingers = startupState.sessionStats.stingersGained
+                recalculateStingers()
                 traceEvent("kill", "kill recorded once: " .. tostring(startupState.lastBeeKey)
                     .. " session " .. tostring(startupState.sessionKills), 1)
             else
-                traceEvent("despawn", "no inventory reward verified", 1)
+                traceEvent("despawn", "encounter ended without a confirmed kill", 1)
             end
             startupState.sessionStats.activeArrivalId = nil
             startupState.sessionStats.activeArrivalJob = nil
@@ -3469,7 +3411,7 @@ local function make(className, properties, parent)
 end
 
 local gui = make("ScreenGui", {
-    Name = "VichopPanel", ResetOnSpawn = false, IgnoreGuiInset = false,
+    Name = "VichopPanel", ResetOnSpawn = false, IgnoreGuiInset = true,
     DisplayOrder = 300, ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 }, nil)
 local guiParent = nil
@@ -3508,17 +3450,12 @@ local uiTheme = {
 }
 local panel = make("Frame", {
     Name = "Panel", Size = UDim2.fromOffset(700, 510),
-    AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -8, 0, 8),
+    Position = UDim2.new(0.5, -350, 0.5, -255),
     BackgroundColor3 = uiTheme.window, BorderSizePixel = 0
 }, gui)
 make("UICorner", { CornerRadius = uiTheme.panelRadius }, panel)
-local panelScale = make("UIScale", {}, panel)
-local function fitPanel()
-    local size = gui.AbsoluteSize
-    panelScale.Scale = math.clamp(math.min((size.X - 16) / 700, (size.Y - 16) / 510), 0.001, 1)
-end
-connect(gui:GetPropertyChangedSignal("AbsoluteSize"), fitPanel)
-fitPanel()
+local panelScale = make("UIScale", { Scale = 0.985 }, panel)
+TweenService:Create(panelScale, uiTheme.openTween, { Scale = 1 }):Play()
 startupState.uiTheme = { panel = panel }
 local titleBar = make("Frame", {
     Size = UDim2.new(1, 0, 0, 50), BackgroundColor3 = uiTheme.purple,
@@ -3725,7 +3662,7 @@ connect(testButton.MouseButton1Click, function()
 end)
 
 local summary = make("Frame", {
-    Name = "Statistics", LayoutOrder = 2, Size = UDim2.new(1, -8, 0, 164),
+    Name = "Statistics", LayoutOrder = 2, Size = UDim2.new(1, -8, 0, 142),
     BackgroundColor3 = uiTheme.section, BorderSizePixel = 0
 }, statsScroll)
 make("UICorner", { CornerRadius = uiTheme.radius }, summary)
@@ -3757,7 +3694,7 @@ local stingerLabel = make("TextLabel", {
     TextXAlignment = Enum.TextXAlignment.Left
 }, summary)
 local statsDetailLabel = make("TextLabel", {
-    Size = UDim2.new(1, -20, 0, 70), Position = UDim2.fromOffset(10, 88),
+    Size = UDim2.new(1, -20, 0, 46), Position = UDim2.fromOffset(10, 88),
     BackgroundTransparency = 1, FontFace = uiTheme.font,
     TextSize = uiTheme.bodyTextSize, TextColor3 = uiTheme.body,
     TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Top
@@ -3821,21 +3758,6 @@ startupState.updateUi = function()
             .. "    Stingers gained: " .. tostring(startupState.sessionStats.stingersGained)
             .. "\nIf every call was killed: " .. tostring(stingersPerHour(expectedArrivalStingers())) .. "/hr")
         or "Searcher active"
-    if isMain() and startupState.thornGoal and startupState.phase ~= "idle"
-        and startupState.phase ~= "completion" then
-        local beeKey = startupState.lastBeeKey
-        if startupState.phase == "joining" then
-            beeKey = startupState.teleportPurpose == "call" and startupState.joiningBeeKey
-        end
-        if beeKey then
-            local level = string.match(beeKey, "Lv(%d+)") or "unknown"
-            local zone = fieldOf(startupState.thornGoal)
-            local field = (zone and zone.Name) or startupState.fieldName or "Unknown field"
-            local variant = string.match(beeKey, "^(%a+)")
-            local gifted = variant == "Gifted" and "Yes" or variant == "Normal" and "No" or "Unknown"
-            statsDetailLabel.Text ..= "\nTarget: Vicious Bee  |  Level " .. level .. "  |  " .. field .. "  |  Gifted: " .. gifted
-        end
-    end
     local killedLines = breakdown(startupState.sessionStats.kills)
     local arrivalLines = breakdown(startupState.sessionStats.arrivals)
     local now = os.time()
@@ -3871,8 +3793,8 @@ connect(UserInputService.InputBegan, function(input, processed)
     if not processed and input.KeyCode == Enum.KeyCode.J then
         panel.Visible = not panel.Visible
         if panel.Visible then
-
-            fitPanel()
+            panelScale.Scale = 0.985
+            TweenService:Create(panelScale, uiTheme.openTween, { Scale = 1 }):Play()
         end
     end
 end)
