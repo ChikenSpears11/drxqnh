@@ -662,14 +662,2156 @@ function startupState.readStingers(openTab)
             and os.clock() >= (startupState.nextInventoryClick or 0) then
             startupState.nextInventoryClick = os.clock() + 1.5
             local center = tab.AbsolutePosition + tab.AbsoluteSize / 2 + game:GetService("GuiService"):GetGuiInset()
-            local mouse = player:GetMouse()
-            if (Vector2.new(mouse.X, mouse.Y) - center).Magnitude > 8 then
-                mousemoveabs(center.X, center.Y)
-                task.wait(0.08)
-                mouse1click()
-                task.wait(0.04)
-                mouse1release()
+            mousemoveabs(center.X, center.Y)
+            task.wait(0.08)
+            mouse1click()
+        end
+        return
+    end
+    for _, row in ipairs(rows:GetChildren()) do
+        local name = row:FindFirstChild("TypeName")
+        if name and name:IsA("TextLabel") and name.Text:lower():match("^%s*stingers?%s*$") then
+            local slot = row:FindFirstChild("EggSlot")
+            local count = slot and slot:FindFirstChild("Count")
+            if count and count:IsA("TextLabel") then
+                return tonumber(count.Text:gsub(",", ""):match("^%s*[xX]?%s*(%d+)%s*$") or "")
             end
+        end
+    end
+end
+if isMain() then
+    task.spawn(function()
+        while alive do
+            local ok, count = pcall(startupState.readStingers, startupState.inventoryBaseline == nil or startupState.defeatAlertAt ~= nil)
+            if ok and count ~= nil then
+                startupState.inventoryLatest = count
+                if not startupState.defeatAlertAt and (not startupState.huntSawBee or startupState.inventoryBaseline == nil) then
+                    startupState.inventoryBaseline = count
+                end
+            end
+            task.wait(0.25)
+        end
+    end)
+end
+local endNoclip
+local function noteServerAlert(...)
+    for index = 1, select("#", ...) do
+        local value = select(index, ...)
+        if type(value) == "string" and string.find(value, "Server Version", 1, true) then
+            startupState.serverVersionReady = true
+            startupState.serverVersionAlertAt = startupState.serverVersionAlertAt or os.clock()
+        end
+        if isMain() and startupState.huntSawBee and type(value) == "string"
+            and string.find(value, "Vicious Bee has been defeated!", 1, true) then
+            if not startupState.defeatAlertAt then
+                if endNoclip then endNoclip() end
+                startupState.inventoryLatest = nil
+                startupState.defeatAlertAt = os.clock()
+                startupState.completionStartedAt = startupState.defeatAlertAt
+                startupState.phase = "completion"
+                startupState.encounterResolved = false
+                startupStage("main: Vicious defeat alert received; checking inventory for rewards")
+                setStatus("Vicious defeat alert received. Checking stinger inventory.")
+            end
+        end
+    end
+end
+
+task.spawn(function()
+        local events = game:GetService("ReplicatedStorage"):WaitForChild("Events", 60)
+        local remote = events and events:WaitForChild("ReceiveAlert", 30)
+        if not remote or not remote:IsA("RemoteEvent") then
+            startupStage((isMain() and "main" or "alt") .. ": ReceiveAlert was not found")
+            return
+        end
+        connect(remote.OnClientEvent, noteServerAlert)
+        startupStage((isMain() and "main" or "alt") .. ": ReceiveAlert listener connected")
+end)
+
+local function waitUntilServerReady()
+    local function settleBeforeHop()
+        setStatus("Server Version alert received. Hopping in 0.5 seconds.")
+        task.wait(0.5)
+        return alive and not startupState.serverHopInProgress
+    end
+    if startupState.serverVersionReady then
+        return settleBeforeHop()
+    end
+    setStatus("Alt hop queued. Waiting for the Server Version alert.")
+    local lastNotice = os.clock()
+    while alive and not startupState.serverHopInProgress do
+        if startupState.serverVersionReady then
+            return settleBeforeHop()
+        end
+        if os.clock() - lastNotice >= 30 then
+            lastNotice = os.clock()
+            setStatus("Still waiting for the Server Version alert; this hop cannot start yet.")
+        end
+        task.wait(0.2)
+    end
+    return false
+end
+
+local function roomKey()
+    local code = string.gsub(settings.roomCode, "[^%w_%-]", "")
+    if code == "" then
+        return nil
+    end
+    return "vhive_" .. code
+end
+
+local function relayCallKey()
+    local base = roomKey()
+    return base and (base .. "_calls_v2") or nil
+end
+
+local function presenceKey()
+    local base = roomKey()
+    return base and (base .. "_presence_v2") or nil
+end
+
+local httpApi = type(http) == "table" and http or nil
+local httpCall, redisUrl, urlEncode
+
+local function executorRequest()
+    if typeof(request) == "function" then return request end
+    if typeof(http_request) == "function" then return http_request end
+    if type(syn) == "table" and typeof(syn.request) == "function" then return syn.request end
+    if httpApi and typeof(httpApi.request) == "function" then return httpApi.request end
+    return nil
+end
+
+local function clearOwnCall()
+    local key = relayCallKey()
+    if not key then
+        return false, "no room code"
+    end
+    local result = httpCall("GET", redisUrl("hdel", key) .. "/" .. urlEncode(string.lower(player.Name)))
+    if not result.ok then
+        return false, result.detail
+    end
+    local ok, envelope = pcall(function()
+        return HttpService:JSONDecode(result.body)
+    end)
+    if not ok or type(envelope) ~= "table" or envelope.error or type(envelope.result) ~= "number" then
+        return false, "malformed Upstash HDEL response"
+    end
+    startupState.hasPublishedCall = false
+    startupState.lastPublishedWasTest = false
+    startupState.lastCallPublishedAt = 0
+    startupState.testCallHoldUntil = 0
+    startupState.lastPublish = 0
+    startupState.lastVerifiedJob = nil
+    startupState.lastVerifiedWasTest = nil
+    return true
+end
+
+local callsFromStored
+local upstashRateLimitUntil, upstashRateFailures = 0, 0
+
+httpCall = function(method, url, body)
+    if os.clock() < upstashRateLimitUntil then
+        return { ok = false, kind = "http", status = 429, body = "",
+            detail = string.format("Upstash rate limit retry in %.1fs",
+                upstashRateLimitUntil - os.clock()) }
+    end
+    local requester = executorRequest()
+    if typeof(requester) ~= "function" then
+        return { ok = false, kind = "request", detail = "request error: no HTTP request function" }
+    end
+    local requestData = {
+        Url = url,
+        Method = method,
+        Headers = { ["Authorization"] = "Bearer " .. UPSTASH_REST_TOKEN }
+    }
+    if body ~= nil then
+        requestData.Body = body
+        requestData.Headers["Content-Type"] = "application/json"
+    end
+    if startupState.hopStats then startupState.hopStats.upstashRequests += 1 end
+    local ok, result = pcall(requester, requestData)
+    if not ok then
+        return { ok = false, kind = "request", detail = "request error: " .. tostring(result) }
+    end
+    if type(result) ~= "table" then
+        return { ok = false, kind = "request", detail = "request error: response was not a table" }
+    end
+    local code = tonumber(result.StatusCode or result.status_code or result.Status)
+    local responseBody = result.Body or result.body or ""
+    if code == 429 then
+        upstashRateFailures += 1
+        local headers = result.Headers or result.headers
+        local retryAfter = type(headers) == "table"
+            and tonumber(headers["Retry-After"] or headers["retry-after"])
+        local delay = math.min(120, 2 ^ math.min(upstashRateFailures, 7))
+        if retryAfter then delay = math.max(delay, math.min(300, retryAfter)) end
+        upstashRateLimitUntil = os.clock() + delay
+    elseif code and code >= 200 and code < 300 then
+        upstashRateFailures = 0
+    end
+    if code == nil then
+        return { ok = false, kind = "http", body = responseBody, detail = "HTTP status missing" }
+    end
+    if code < 200 or code >= 300 then
+        return { ok = false, kind = "http", status = code, body = responseBody, detail = "HTTP " .. tostring(code) }
+    end
+    return { ok = true, kind = "ok", status = code, body = responseBody, detail = "HTTP " .. tostring(code) }
+end
+startupStage("HTTP request helper initialized")
+task.spawn(function()
+    startupProtected("Upstash startup PING", function()
+        local response = httpCall("POST", UPSTASH_REST_URL,
+            HttpService:JSONEncode({ "PING" }))
+        if not response.ok then
+            startupStage("Upstash PING failed: " .. tostring(response.detail))
+            return
+        end
+        local ok, envelope = pcall(function() return HttpService:JSONDecode(response.body) end)
+        if not ok or type(envelope) ~= "table" or envelope.result ~= "PONG" then
+            startupStage("Upstash PING failed: malformed response")
+            return
+        end
+        startupStage("Upstash PING passed")
+    end)
+end)
+urlEncode = function(text)
+    local encoded = string.gsub(text, "([^%w%-_%.~])", function(char)
+        return string.format("%%%02X", string.byte(char))
+    end)
+    return encoded
+end
+
+local function urlDecode(text)
+    text = string.gsub(text, "%+", " ")
+    text = string.gsub(text, "%%(%x%x)", function(hex)
+        return string.char(tonumber(hex, 16))
+    end)
+    return text
+end
+
+redisUrl = function(command, key)
+    return UPSTASH_REST_URL .. "/" .. command .. "/" .. urlEncode(key)
+end
+
+-- Publish a compact, read-only dashboard snapshot from the main account.
+-- The REST token stays in this local script and is never included in the payload.
+if isMain() then
+    task.spawn(function()
+        local statsKey = "vhive_stats_main"
+        local lastAttemptAt = os.clock() - 15
+
+        local function makeLevelCounts(source)
+            local result = { normal = {}, gifted = {} }
+            for key, rawCount in pairs(source) do
+                local level = tonumber(string.match(tostring(key), "Lv(%d+)"))
+                local count = math.max(0, math.floor(tonumber(rawCount) or 0))
+                if level and level >= 1 and level <= 12 and count > 0 then
+                    local group = string.find(tostring(key), "Gifted", 1, true) and result.gifted or result.normal
+                    group[tostring(level)] = count
+                end
+            end
+            return result
+        end
+
+        local function publishSnapshot()
+            local stats = startupState.sessionStats
+            local payload = {
+                schemaVersion = 1,
+                account = player.Name,
+                updatedAt = os.time(),
+                uptimeSeconds = math.max(0, os.time() - startupState.sessionStartedAt),
+                kills = makeLevelCounts(stats.kills),
+                calls = makeLevelCounts(stats.arrivals)
+            }
+            local encoded = HttpService:JSONEncode(payload)
+            local response = httpCall("POST", UPSTASH_REST_URL,
+                HttpService:JSONEncode({ "SET", statsKey, encoded }))
+            if not response.ok then
+                return false, response.detail or "Upstash request failed"
+            end
+            local decodedOk, envelope = pcall(function()
+                return HttpService:JSONDecode(response.body)
+            end)
+            if not decodedOk or type(envelope) ~= "table" or envelope.error
+                or envelope.result ~= "OK" then
+                return false, "Upstash SET response was empty, malformed, or did not confirm OK"
+            end
+            return true
+        end
+
+        startupState.dashboardStatsDirty = true
+        while alive do
+            if startupState.dashboardStatsDirty and os.clock() - lastAttemptAt >= 15 then
+                lastAttemptAt = os.clock()
+                local ok, sent, detail = pcall(publishSnapshot)
+                if ok and sent then
+                    startupState.dashboardStatsDirty = false
+                    print("[Vichop] Dashboard stats updated.")
+                else
+                    warn("[Vichop] Dashboard stats update failed: " .. tostring(ok and detail or sent))
+                end
+            end
+            task.wait(5)
+        end
+    end)
+end
+local function readCall(body)
+    if typeof(body) ~= "string" then
+        return nil, "malformed response"
+    end
+    body = string.gsub(body, "^%s+", "")
+    body = string.gsub(body, "%s+$", "")
+    for _ = 1, 4 do
+        if body == "" or body == "null" then
+            return { v = 1, calls = {} }
+        end
+        local ok, data = pcall(function()
+            return HttpService:JSONDecode(body)
+        end)
+        if ok then
+            if type(data) == "table" then
+                return data
+            elseif type(data) == "string" then
+                body = string.gsub(data, "^%s+", "")
+                body = string.gsub(body, "%s+$", "")
+            elseif data == nil then
+                return { v = 1, calls = {} }
+            else
+                return nil, "malformed response"
+            end
+        else
+            local decoded = urlDecode(body)
+            if decoded == body then
+                return nil, "malformed response"
+            end
+            body = decoded
+        end
+    end
+    return nil, "malformed response"
+end
+
+local function finiteNumber(value)
+    local number = tonumber(value)
+    if not number or number ~= number or number == math.huge or number == -math.huge then
+        return nil
+    end
+    return number
+end
+
+local function validateCall(data)
+    if type(data) ~= "table" then
+        return nil, "malformed call"
+    end
+    if typeof(data.job) ~= "string" or data.job == "" then
+        return nil, "invalid server id"
+    end
+    local place = tonumber(data.place)
+    if not place or place <= 0 or place % 1 ~= 0 then
+        return nil, "invalid place id"
+    end
+    if place ~= game.PlaceId then
+        return nil, "call is for another place"
+    end
+    local at = tonumber(data.at)
+    if not at then
+        return nil, "invalid call time"
+    end
+    local age = os.time() - at
+    if age < -2 then
+        return nil, string.format("future call (%ds ahead)", math.floor(-age))
+    end
+    if age > startupState.CALL_FRESHNESS_SECONDS then
+        return nil, string.format("stale call (%ds old)", math.floor(age))
+    end
+    local x = finiteNumber(data.x)
+    local z = finiteNumber(data.z)
+    if not x or not z then
+        return nil, "invalid coordinates"
+    end
+    local y = nil
+    if data.y ~= nil then
+        y = finiteNumber(data.y)
+        if not y then
+            return nil, "invalid coordinates"
+        end
+    end
+    data.place = place
+    data.at = at
+    data.x = x
+    data.z = z
+    data.y = y or 0
+    data.beeName = type(data.beeName) == "string" and string.sub(data.beeName, 1, 100) or nil
+    data.players = tonumber(data.players)
+    if data.players and (data.players < 1 or data.players % 1 ~= 0) then return nil, "invalid player count" end
+    return data
+end
+
+callsFromStored = function(data)
+    if type(data) ~= "table" then
+        return {}
+    end
+    if type(data.calls) == "table" then
+        return data.calls
+    end
+    if data.job ~= nil then
+        return { data }
+    end
+    return {}
+end
+
+local function redisHashEntries(command, key)
+    if not key then return nil, "room code is empty" end
+    local result = httpCall("GET", redisUrl(command, key))
+    if not result.ok then
+        return nil, result.detail .. (result.body ~= "" and ("; body: " .. string.sub(result.body, 1, 160)) or "; empty response")
+    end
+    local ok, envelope = pcall(function() return HttpService:JSONDecode(result.body) end)
+    if not ok or type(envelope) ~= "table" then
+        return nil, "empty or malformed Upstash " .. command .. " response"
+    end
+    if envelope.error then return nil, "Upstash " .. command .. " error: " .. tostring(envelope.error) end
+    if type(envelope.result) ~= "table" then
+        return nil, "malformed Upstash " .. command .. " value"
+    end
+    local values = envelope.result
+    local entries = {}
+    if #values > 0 then
+        if #values % 2 ~= 0 then return nil, "malformed Upstash " .. command .. " field pairs" end
+        for index = 1, #values, 2 do
+            if type(values[index]) ~= "string" or type(values[index + 1]) ~= "string" then
+                return nil, "malformed Upstash " .. command .. " field pair"
+            end
+            entries[string.lower(values[index])] = values[index + 1]
+        end
+    else
+        for field, value in pairs(values) do
+            if type(field) ~= "string" or type(value) ~= "string" then
+                return nil, "malformed Upstash " .. command .. " field map"
+            end
+            entries[string.lower(field)] = value
+        end
+    end
+    return entries
+end
+
+local function poll()
+    local entries, err = redisHashEntries("hgetall", relayCallKey())
+    if not entries then return nil, err end
+    local calls = {}
+    for name, value in pairs(entries) do
+        local data, why = readCall(value)
+        if not data then
+            warn("[Vicious] Ignoring malformed call from " .. name .. ": " .. tostring(why))
+        else
+            for _, call in ipairs(callsFromStored(data)) do
+                if type(call.who) == "string" and string.lower(call.who) == name then
+                    table.insert(calls, call)
+                else
+                    warn("[Vicious] Ignoring call whose player name does not match " .. name)
+                end
+            end
+        end
+    end
+    return { v = 2, calls = calls }
+end
+local function publish(payload)
+    if isMain() then
+        return false, "the main account cannot publish an alt call"
+    end
+    if #Players:GetPlayers() >= startupState.SERVER_CAPACITY then
+        return false, "this server is full; no call was sent"
+    end
+    local key = relayCallKey()
+    if not key then
+        return false, "no room code"
+    end
+    local call, invalid = validateCall({
+        who = payload.who,
+        job = payload.job,
+        place = payload.place,
+        field = payload.field,
+        x = payload.x,
+        y = payload.y,
+        z = payload.z,
+        at = payload.at,
+        beeName = payload.beeName,
+        players = payload.players,
+        test = payload.test == true
+    })
+    if not call then
+        return false, invalid
+    end
+    if call.who ~= player.Name then
+        return false, "call player name does not match this account"
+    end
+    local storedValue = HttpService:JSONEncode(call)
+    if #storedValue > 900 then
+        return false, "call payload exceeds safe relay value size"
+    end
+    local posted = httpCall("POST", UPSTASH_REST_URL, HttpService:JSONEncode({"HSET", key, string.lower(player.Name), storedValue}))
+    if posted.kind == "request" then
+        return false, posted.detail
+    end
+    if not posted.ok then
+        local body = posted.body or ""
+        if #body > 160 then body = string.sub(body, 1, 160) end
+        if body == "" then return false, posted.detail .. "; empty response" end
+        return false, posted.detail .. "; body: " .. body
+    end
+    local ackOk, acknowledgement = pcall(function()
+        return HttpService:JSONDecode(posted.body)
+    end)
+    if not ackOk or type(acknowledgement) ~= "table"
+        or (acknowledgement.result ~= 0 and acknowledgement.result ~= 1) then
+        return false, "Upstash HSET did not confirm success"
+    end
+    -- The write may need clearing even if the separate read-back request fails.
+    startupState.hasPublishedCall = true
+    startupState.lastPublishedWasTest = call.test
+    startupState.lastCallPublishedAt = os.clock()
+    if call.test then startupState.testCallHoldUntil = startupState.lastCallPublishedAt + 30 end
+    if #Players:GetPlayers() >= startupState.SERVER_CAPACITY then
+        local cleared, clearError = clearOwnCall()
+        return false, cleared and "this server filled while publishing; the call was withdrawn"
+            or ("this server filled while publishing; call withdrawal failed: " .. tostring(clearError))
+    end
+    if startupState.lastVerifiedJob == call.job and startupState.lastVerifiedWasTest == call.test then
+        return true, "Upstash confirmed this HSET refresh; read-back was already confirmed for this account/server call."
+    end
+    local readback = httpCall("GET", redisUrl("hget", key) .. "/" .. urlEncode(string.lower(player.Name)))
+    if not readback.ok then
+        return false, "Upstash read-back failed: " .. tostring(readback.detail)
+    end
+    local readOk, readEnvelope = pcall(function()
+        return HttpService:JSONDecode(readback.body)
+    end)
+    if not readOk or type(readEnvelope) ~= "table" or readEnvelope.error or typeof(readEnvelope.result) ~= "string" then
+        return false, "Upstash read-back was empty or malformed"
+    end
+    local storedCall, readWhy = readCall(readEnvelope.result)
+    if not storedCall then
+        return false, "Upstash read-back could not decode the call: " .. tostring(readWhy)
+    end
+    local found = false
+    for _, item in ipairs(callsFromStored(storedCall)) do
+        if item.job == call.job and tonumber(item.place) == call.place and tonumber(item.at) == call.at
+            and tostring(item.who) == tostring(call.who) then
+            found = true
+            break
+        end
+    end
+    if not found then
+        return false, "Upstash read-back did not match this call"
+    end
+    startupState.lastVerifiedJob = call.job
+    startupState.lastVerifiedWasTest = call.test
+    return true, "Upstash accepted the write and read-back found this call. That does not confirm the main received it."
+end
+startupState.noclipActive = false
+startupState.noclipConnection = nil
+startupState.collideSaved = setmetatable({}, { __mode = "k" })
+local function applyNoclip(character)
+    if not character then return end
+    if startupState.noclipBound ~= character then
+        if startupState.noclipDescendant then
+            startupState.noclipDescendant:Disconnect()
+            startupState.noclipDescendant = nil
+        end
+        startupState.noclipBound = character
+        local function hide(inst)
+            if not inst:IsA("BasePart") then return end
+            if startupState.collideSaved[inst] == nil then
+                startupState.collideSaved[inst] = inst.CanCollide
+            end
+            inst.CanCollide = false
+        end
+        hide(character)
+        for _, inst in ipairs(character:GetDescendants()) do hide(inst) end
+        startupState.noclipDescendant = character.DescendantAdded:Connect(function(inst)
+            if startupState.noclipActive then hide(inst) end
+        end)
+        return
+    end
+    for inst in pairs(startupState.collideSaved) do
+        if typeof(inst) == "Instance" and inst:IsA("BasePart") and inst.Parent then
+            inst.CanCollide = false
+        end
+    end
+end
+
+local function beginNoclip()
+    if startupState.defeatAlertAt then return end
+    startupState.noclipActive = true
+    applyNoclip(player.Character)
+    if startupState.noclipConnection then return end
+    startupState.noclipConnection = connect(RunService.Stepped, function()
+        if startupState.noclipActive then applyNoclip(player.Character) end
+    end)
+end
+
+endNoclip = function()
+    if not startupState.noclipActive and next(startupState.collideSaved) == nil then return end
+    startupState.noclipActive = false
+    startupState.noclipBound = nil
+    if startupState.noclipDescendant then
+        startupState.noclipDescendant:Disconnect()
+        startupState.noclipDescendant = nil
+    end
+    for inst, value in pairs(startupState.collideSaved) do
+        if typeof(inst) == "Instance" and inst.Parent then
+            inst.CanCollide = value
+        end
+        startupState.collideSaved[inst] = nil
+    end
+end
+
+local function releaseTravel(root)
+    if startupState.travelTween then
+        pcall(function()
+            startupState.travelTween:Cancel()
+        end)
+        startupState.travelTween = nil
+    end
+    local anchoredRoot = startupState.tweenRoot or root
+    startupState.tweenRoot = nil
+    startupState.tweenDestination = nil
+    startupState.moveTick = 0
+    endNoclip()
+    if startupState.platformHeld and startupState.platformHumanoid and startupState.platformHumanoid.Parent then
+        startupState.platformHumanoid.PlatformStand = startupState.platformWas == true
+    end
+    startupState.platformHeld = false
+    startupState.platformHumanoid = nil
+    startupState.platformWas = nil
+    if anchoredRoot and anchoredRoot.Parent then
+        anchoredRoot.Anchored = false
+        anchoredRoot.AssemblyLinearVelocity = Vector3.zero
+        anchoredRoot.AssemblyAngularVelocity = Vector3.zero
+    end
+end
+
+local function tweenTo(root, humanoid, pos)
+    if not root or not pos then
+        return
+    end
+    local now = os.clock()
+    local previous = startupState.moveTick or 0
+    startupState.moveTick = now
+    local dt = previous > 0 and math.clamp(now - previous, 0, 0.1) or (1 / 60)
+    local delta = pos - root.Position
+    local maxStep = 80 * dt
+    if delta.Magnitude > maxStep and maxStep > 0 then
+        delta = delta.Unit * maxStep
+    end
+    beginNoclip()
+    if humanoid and humanoid.Parent then
+        if not startupState.platformHeld then
+            startupState.platformWas = humanoid.PlatformStand
+            startupState.platformHeld = true
+            startupState.platformHumanoid = humanoid
+        end
+        humanoid.PlatformStand = true
+    end
+    if root.Anchored then root.Anchored = false end
+    root.AssemblyLinearVelocity = Vector3.zero
+    root.AssemblyAngularVelocity = Vector3.zero
+    startupState.tweenRoot = root
+    startupState.tweenDestination = pos
+    if delta.Magnitude < 0.05 then
+        return
+    end
+    root.CFrame = CFrame.new(root.Position + delta)
+end
+
+startupState.hoverRoot = nil
+startupState.hoverHolding = false
+startupState.hoverSquareIndex = 1
+startupState.hoverSquareAnchor = nil
+local function releaseHover()
+    endNoclip()
+    if startupState.platformHeld and startupState.platformHumanoid and startupState.platformHumanoid.Parent then
+        startupState.platformHumanoid.PlatformStand = startupState.platformWas == true
+    end
+    startupState.platformHeld = false
+    startupState.platformHumanoid = nil
+    startupState.platformWas = nil
+    if startupState.hoverRoot and startupState.hoverRoot.Parent then
+        startupState.hoverRoot.Anchored = false
+        startupState.hoverRoot.AssemblyLinearVelocity = Vector3.zero
+        startupState.hoverRoot.AssemblyAngularVelocity = Vector3.zero
+    end
+    startupState.hoverRoot = nil
+    startupState.hoverHolding = false
+    startupState.hoverSquareIndex = 1
+    startupState.hoverSquareAnchor = nil
+end
+local function releaseApproach()
+    startupState.approachGeneration += 1
+    startupState.approachWaypoints = nil
+    startupState.approachIndex = 1
+    startupState.approachGoal = nil
+    startupState.approachAt = -math.huge
+    startupState.approachBusy = false
+    if startupState.approachBlocked then startupState.approachBlocked:Disconnect(); startupState.approachBlocked = nil end
+end
+local function walkApproach(root, humanoid, target, stopDistance)
+    if (root.Position - target).Magnitude <= stopDistance then
+        humanoid:MoveTo(root.Position)
+        releaseApproach()
+        return true
+    end
+    if startupState.approachGoal and (startupState.approachGoal - target).Magnitude > 8 then
+        releaseApproach()
+    end
+    if not startupState.approachBusy and os.clock() - startupState.approachAt > (startupState.approachWaypoints and 4 or 2) then
+        releaseApproach()
+        startupState.approachBusy = true
+        startupState.approachGoal = target
+        local generation = startupState.approachGeneration
+        task.spawn(function()
+            local path = nil
+            local ok, err = pcall(function()
+                path = PathfindingService:CreatePath({ AgentRadius = 2, AgentHeight = 5,
+                    AgentCanJump = true, WaypointSpacing = 4 })
+                path:ComputeAsync(root.Position, target)
+            end)
+            if not alive or generation ~= startupState.approachGeneration then return end
+            startupState.approachBusy = false
+            startupState.approachAt = os.clock()
+            if ok and path.Status == Enum.PathStatus.Success then
+                startupState.approachWaypoints = path:GetWaypoints()
+                startupState.approachIndex = 1
+                startupState.approachBlocked = path.Blocked:Connect(function()
+                    if generation == startupState.approachGeneration then startupState.approachAt = 0 end
+                end)
+            else
+                startupState.approachWaypoints = nil
+                warn("[Vichop] Approach path unavailable: " .. tostring(err))
+                humanoid:MoveTo(target)
+            end
+        end)
+    end
+    if startupState.approachWaypoints then
+        while startupState.approachWaypoints[startupState.approachIndex]
+            and (root.Position - startupState.approachWaypoints[startupState.approachIndex].Position).Magnitude <= 3 do
+            startupState.approachIndex += 1
+        end
+        local waypoint = startupState.approachWaypoints[startupState.approachIndex]
+        if waypoint then
+            if waypoint.Action == Enum.PathWaypointAction.Jump then humanoid.Jump = true end
+            humanoid:MoveTo(waypoint.Position)
+        else
+            humanoid:MoveTo(target)
+        end
+    elseif not startupState.approachBusy then
+        humanoid:MoveTo(target)
+    end
+    return false
+end
+
+connect(player.CharacterAdded, function()
+    if isMain() and (startupState.phase == "pepperRise" or startupState.phase == "thorn" or startupState.phase == "approach"
+        or startupState.phase == "preHoverWait" or startupState.phase == "activate" or startupState.phase == "confirm"
+        or startupState.phase == "circle") then
+        releaseTravel(startupState.activeCharacterRoot)
+        releaseHover()
+        releaseApproach()
+        startupState.combatConfirmed = false
+        local resumePepper = not startupState.pepperRiseDone
+            and string.lower(tostring(startupState.fieldName or "")) == "pepper patch"
+            and startupState.pepperRiseGoal ~= nil
+        startupState.phase = resumePepper and "pepperRise" or "approach"
+        startupState.respawnReturnPending = true
+        setStatus(resumePepper and "Respawned during the Pepper Patch climb. Finishing the vertical tween."
+            or "Respawned during the hunt. Returning to the approach phase.")
+    end
+end)
+
+local function ownsHive()
+    local hives = workspace:FindFirstChild("Honeycombs")
+    if not hives then
+        return false
+    end
+    for _, child in ipairs(hives:GetChildren()) do
+        local owner = child:FindFirstChild("Owner")
+        local value = owner and owner.Value
+        if value == player or tostring(value) == player.Name then
+            return true
+        end
+    end
+    return false
+end
+
+local function claimHive(humanoid, root)
+    if ownsHive() then
+        startupState.claimArrived = 0
+        return true
+    end
+    local hives = workspace:FindFirstChild("Honeycombs")
+    local deco = workspace:FindFirstChild("HiveDeco")
+    local canvases = deco and deco:FindFirstChild("StickerCanvases")
+    if not hives or not canvases then
+        return false
+    end
+    local target = startupState.thornGoal
+    if not target then return false end
+    local emptyNumber, pos
+    local bestDistance = math.huge
+    for _, hive in ipairs(hives:GetChildren()) do
+        local number = tonumber(string.match(hive.Name, "%d+"))
+        local owner = hive:FindFirstChild("Owner")
+        local value = owner and owner.Value
+        if number and (not value or value == "") then
+            local canvas = canvases:FindFirstChild("StickerCanvas" .. tostring(number))
+            local surfaces = canvas and canvas:FindFirstChild("PlaceableSurfaces")
+            local circle = surfaces and surfaces:FindFirstChild("NegateCircle")
+            local candidate
+            if circle and circle:IsA("BasePart") then
+                candidate = circle.Position + Vector3.new(0, 3, 0)
+            elseif circle and circle:IsA("Model") then
+                candidate = circle:GetPivot().Position
+            end
+            if candidate then
+                local distance = (candidate - target).Magnitude
+                if distance < bestDistance or (distance == bestDistance and number < emptyNumber) then
+                    emptyNumber, pos, bestDistance = number, candidate, distance
+                end
+            end
+        end
+    end
+    if startupState.claimSlot ~= emptyNumber then
+        startupState.claimSlot = emptyNumber
+        startupState.claimArrived = 0
+    end
+    if not pos then
+        return false
+    end
+    tweenTo(root, humanoid, pos)
+    if flat(root.Position, pos) <= 8 then
+        if startupState.claimArrived == 0 then
+            startupState.claimArrived = os.clock()
+        end
+        if os.clock() - startupState.claimArrived >= 0.25 and os.clock() - startupState.claimSent > 2 then
+            local events = game:GetService("ReplicatedStorage"):FindFirstChild("Events")
+            local claim = events and events:FindFirstChild("ClaimHive")
+            if claim then
+                claim:FireServer(emptyNumber)
+                startupState.claimSent = os.clock()
+                startupState.claimArrived = 0
+            end
+        end
+    else
+        startupState.claimArrived = 0
+    end
+    return false
+end
+
+local function nearbyBeeCount(root)
+    local bees = workspace:FindFirstChild("Bees")
+    if not bees then return 0 end
+    local count = 0
+    for _, bee in ipairs(bees:GetChildren()) do
+        if bee:IsA("BasePart") and (bee.Position - root.Position).Magnitude <= 40 then
+            count += 1
+            if count >= 40 then return count end
+        end
+    end
+    return count
+end
+local function beesNearPosition(position, radius)
+    local bees = workspace:FindFirstChild("Bees")
+    if not bees then return 0 end
+    local count = 0
+    for _, bee in ipairs(bees:GetChildren()) do
+        if bee:IsA("BasePart") and (bee.Position - position).Magnitude <= radius then
+            count += 1
+        end
+    end
+    return count
+end
+local function groundApproachPosition(position, root)
+    local exclusions = {}
+    if player.Character then table.insert(exclusions, player.Character) end
+    local monsters = workspace:FindFirstChild("Monsters")
+    if monsters then table.insert(exclusions, monsters) end
+    local bees = workspace:FindFirstChild("Bees")
+    if bees then table.insert(exclusions, bees) end
+    local params = RaycastParams.new()
+    params.FilterType = Enum.RaycastFilterType.Exclude
+    params.FilterDescendantsInstances = exclusions
+    local cast = workspace:Raycast(position + Vector3.new(0, 15, 0),
+        Vector3.new(0, -70, 0), params)
+    return Vector3.new(position.X, cast and cast.Position.Y + 3 or root.Position.Y,
+        position.Z)
+end
+
+startupState.liveWarningDisks = setmetatable({}, { __mode = "k" })
+startupState.nilWarningDisks = {}
+startupState.nilDiskSeen = setmetatable({}, { __mode = "k" })
+startupState.lastNilDiskScanAt = 0
+local function isWarningDisk(inst)
+    return inst and inst.ClassName == "Part" and inst.Name == "WarningDisk"
+end
+if isMain() then
+    connect(workspace.DescendantAdded, function(inst)
+        if isWarningDisk(inst) then startupState.liveWarningDisks[inst] = true end
+    end)
+    connect(workspace.DescendantRemoving, function(inst)
+        startupState.liveWarningDisks[inst] = nil
+    end)
+    -- Index existing disks after the panel is built, so a large workspace cannot
+    -- hold the main's UI behind a synchronous descendant scan.
+    task.spawn(function()
+        while alive and not startupState.uiReady do task.wait(0.1) end
+        if not alive then return end
+        local ok, err = xpcall(function()
+            for index, inst in ipairs(workspace:GetDescendants()) do
+                if not alive then return end
+                if isWarningDisk(inst) and inst.Parent then
+                    startupState.liveWarningDisks[inst] = true
+                end
+                if index % 200 == 0 then task.wait() end
+            end
+        end, startupTraceback)
+        mainStartup.diskScanReady = true
+        if not ok then
+            startupStage("main warning disk scan failed: " .. tostring(err))
+            setStatus("Warning disk scan failed; new attacks will still be tracked.")
+        end
+    end)
+end
+
+local function warningDisksNear(beePosition)
+    local result, seen = {}, {}
+    local function add(inst)
+        if seen[inst] or typeof(inst) ~= "Instance" or not inst.Parent then return end
+        local ok, position = pcall(function() return inst.Position end)
+        if ok and typeof(position) == "Vector3" and flat(position, beePosition) <= 70 then
+            seen[inst] = true
+            table.insert(result, inst)
+        end
+    end
+    for inst in pairs(startupState.liveWarningDisks) do add(inst) end
+    return result
+end
+
+local function web(method, url, headers, body)
+    local requester = executorRequest()
+    if typeof(requester) ~= "function" then
+        return nil, "the executor cannot send web requests"
+    end
+    if startupState.hopStats then startupState.hopStats.robloxRequests += 1 end
+    local ok, result = pcall(requester, {
+        Url = url,
+        Method = method,
+        Headers = headers,
+        Body = body
+    })
+    if not ok then
+        return nil, "web request error: " .. tostring(result)
+    end
+    if type(result) ~= "table" then
+        return nil, "web request returned a non-table response"
+    end
+    return result
+end
+
+local function writePresence(destinationJob)
+    local key = presenceKey()
+    if not key then return false, "room code is empty" end
+    local payload = HttpService:JSONEncode({
+        name = player.Name,
+        job = destinationJob or game.JobId,
+        origin = destinationJob and game.JobId or nil,
+        place = game.PlaceId,
+        players = #Players:GetPlayers(),
+        main = isMain(),
+        at = os.time()
+    })
+    local result = httpCall("POST", UPSTASH_REST_URL, HttpService:JSONEncode({"HSET", key, string.lower(player.Name), payload}))
+    if not result.ok then
+        return false, result.detail .. (result.body ~= "" and (": " .. string.sub(result.body, 1, 120)) or "; empty response")
+    end
+    local ok, envelope = pcall(function() return HttpService:JSONDecode(result.body) end)
+    if not ok or type(envelope) ~= "table" or envelope.error
+        or (envelope.result ~= 0 and envelope.result ~= 1) then
+        return false, "Upstash did not confirm presence HSET"
+    end
+    return true
+end
+
+local rosterRefreshQueued = false
+local function refreshPresenceAfterRosterChange()
+    if isMain() or not alive or rosterRefreshQueued then return end
+    rosterRefreshQueued = true
+    task.spawn(function()
+        task.wait(0.1)
+        if not alive then rosterRefreshQueued = false; return end
+        local ok, wrote, err = xpcall(writePresence, startupTraceback)
+        rosterRefreshQueued = false
+        if ok and wrote then
+            startupState.lastPresenceUpdate = os.clock()
+        else
+            setStatus("Player count update failed: " .. tostring(ok and err or wrote))
+        end
+    end)
+end
+connect(Players.PlayerAdded, refreshPresenceAfterRosterChange)
+connect(Players.PlayerRemoving, refreshPresenceAfterRosterChange)
+
+local function readPresenceRoster()
+    local entries, err = redisHashEntries("hgetall", presenceKey())
+    if not entries then return nil, err end
+    local roster = {}
+    for name, raw in pairs(entries) do
+        local ok, entry = pcall(function() return HttpService:JSONDecode(raw) end)
+        if ok and type(entry) == "table" and type(entry.name) == "string"
+            and string.lower(entry.name) == name and type(entry.job) == "string"
+            and entry.job ~= "" and tonumber(entry.place) == game.PlaceId and tonumber(entry.at)
+            and os.time() - tonumber(entry.at) >= -5
+            and os.time() - tonumber(entry.at) <= startupState.PRESENCE_TTL_SECONDS then
+            roster[name] = entry
+        end
+    end
+    return roster
+end
+
+local function callHasOpenSlot(call)
+    if call.job == game.JobId then return true end
+    local key = presenceKey()
+    if not key then return false, "room code is empty" end
+    local name = type(call.who) == "string" and string.lower(call.who) or ""
+    if name == "" then return false, "call has no alt username" end
+    local response = httpCall("GET", redisUrl("hget", key) .. "/" .. urlEncode(name))
+    if not response.ok then return false, "alt player count request failed: " .. tostring(response.detail) end
+    local ok, envelope = pcall(function() return HttpService:JSONDecode(response.body) end)
+    if not ok or type(envelope) ~= "table" or envelope.error then
+        return false, "alt player count response was malformed"
+    end
+    if type(envelope.result) ~= "string" then return false, "alt presence is unavailable" end
+    local decoded, presence = pcall(function() return HttpService:JSONDecode(envelope.result) end)
+    if not decoded or type(presence) ~= "table" or type(presence.name) ~= "string"
+        or string.lower(presence.name) ~= name or presence.job ~= call.job
+        or tonumber(presence.place) ~= call.place then
+        return false, "alt presence does not match the call"
+    end
+    local age = tonumber(presence.at) and os.time() - tonumber(presence.at)
+    if not age or age < -5 or age > 20 then return false, "alt player count is stale" end
+    local count = tonumber(presence.players)
+    if not count or count < 1 or count % 1 ~= 0 then return false, "alt player count is invalid" end
+    if count >= startupState.SERVER_CAPACITY then return false, "alt server is full" end
+    return true
+end
+
+local function bestJoinableCall(data, roster, excludeCurrent)
+    local picked, invalid = nil, nil
+    for _, item in ipairs(callsFromStored(data)) do
+        local call, reason = validateCall(item)
+        if not call then
+            invalid = reason
+            if type(item) == "table" and item.job and item.at then
+                startupState.rejectedCalls[tostring(item.job) .. "|" .. tostring(item.at)] = reason
+            end
+        elseif call.job ~= startupState.leftEmptyServer
+            and (not excludeCurrent or call.job ~= game.JobId)
+            and not startupState.rejectedCalls[call.job .. "|" .. tostring(call.at)] then
+            local presence = roster and type(call.who) == "string" and roster[string.lower(call.who)]
+            local age = presence and tonumber(presence.at) and os.time() - tonumber(presence.at)
+            local count = presence and tonumber(presence.players)
+            local joinable = call.job == game.JobId or (presence and presence.job == call.job
+                and age and age >= -5 and age <= 20 and count and count >= 1
+                and count % 1 == 0 and count < startupState.SERVER_CAPACITY)
+            if joinable then
+                local reward = stingersForKill(viciousKey(call.beeName))
+                local bestReward = picked and stingersForKill(viciousKey(picked.beeName)) or -1
+                if not picked or reward > bestReward
+                    or (reward == bestReward and (call.at > picked.at
+                        or (call.at == picked.at and (call.job .. tostring(call.who))
+                            < (picked.job .. tostring(picked.who))))) then
+                    picked = call
+                end
+            end
+        end
+    end
+    return picked, invalid
+end
+startupState.serverRng = Random.new(player.UserId + os.time())
+startupState.serverCache = { ids = {}, details = {}, expires = 0, cursor = nil,
+    exhausted = false, generation = nil }
+local savedCacheOk, savedCache = startupProtected("server cache setting", function()
+    return TeleportService:GetTeleportSetting("VichopServerCache")
+end)
+if savedCacheOk and type(savedCache) == "string" then
+    local decodedOk, decodedCache = pcall(function() return HttpService:JSONDecode(savedCache) end)
+    if decodedOk and type(decodedCache) == "table" and type(decodedCache.ids) == "table"
+        and tonumber(decodedCache.expiresAt) and tonumber(decodedCache.expiresAt) > os.time() then
+        startupState.serverCache.ids = decodedCache.ids
+        startupState.serverCache.details = type(decodedCache.details) == "table" and decodedCache.details or {}
+        startupState.serverCache.expires = os.clock() + math.min(45, tonumber(decodedCache.expiresAt) - os.time())
+        startupState.serverCache.cursor = type(decodedCache.cursor) == "string" and decodedCache.cursor or nil
+        startupState.serverCache.exhausted = decodedCache.exhausted == true
+        startupState.serverCache.generation = decodedCache.generation
+    end
+end
+local function saveServerCache()
+    local remaining = math.max(0, math.floor(startupState.serverCache.expires - os.clock()))
+    local ok, encoded = pcall(function()
+        return HttpService:JSONEncode({ ids = startupState.serverCache.ids, details = startupState.serverCache.details,
+            expiresAt = os.time() + remaining, cursor = startupState.serverCache.cursor,
+            exhausted = startupState.serverCache.exhausted, generation = startupState.serverCache.generation })
+    end)
+    if ok then
+        pcall(function() TeleportService:SetTeleportSetting("VichopServerCache", encoded) end)
+    end
+end
+local serverListRetryAt, serverListFailures = 0, 0
+startupState.failedHopJobs = {}
+startupState.pendingHopReservation = nil
+startupState.RESERVATION_TTL_SECONDS = 120
+startupState.HOP_START_TIMEOUT_SECONDS = 35
+startupState.OCCUPANCY_TTL_SECONDS = 90
+startupState.SEARCHED_TTL_SECONDS = 600
+local function hopNamespace()
+    return "vichop:" .. tostring(settings.roomCode) .. ":" .. tostring(game.PlaceId) .. ":"
+end
+local function hopLeaseKey(id) return hopNamespace() .. "lease:" .. id end
+local function hopSearchedKey(id) return hopNamespace() .. "searched:" .. id end
+local function redisEval(scriptText, keys, args)
+    local command = { "EVAL", scriptText, #keys }
+    for _, key in ipairs(keys) do table.insert(command, key) end
+    for _, value in ipairs(args) do table.insert(command, value) end
+    local result = httpCall("POST", UPSTASH_REST_URL, HttpService:JSONEncode(command))
+    if not result.ok then return nil, result.detail end
+    local ok, envelope = pcall(function() return HttpService:JSONDecode(result.body) end)
+    if not ok or type(envelope) ~= "table" then return nil, "malformed Upstash EVAL response" end
+    if envelope.error then return nil, "Upstash EVAL error: " .. tostring(envelope.error) end
+    return envelope.result
+end
+startupState.releaseLeaseScript = [[
+if redis.call('GET', KEYS[1]) == ARGV[1] then
+  return redis.call('DEL', KEYS[1])
+end
+return 0
+]]
+local function releasePendingReservation()
+    local pending = startupState.pendingHopReservation
+    startupState.pendingHopReservation = nil
+    if not pending then return end
+    local result, err = redisEval(startupState.releaseLeaseScript, { hopLeaseKey(pending.id) },
+        { pending.owner .. "|RESERVED" })
+    if result == nil then warn("[Vichop] Could not release unused reservation: " .. tostring(err)) end
+end
+startupState.recentHopJobs = {}
+local recentOk, recentSaved = startupProtected("recent hop history setting", function()
+    return TeleportService:GetTeleportSetting("VichopRecentHopJobs")
+end)
+if recentOk and type(recentSaved) == "table" then
+    for id, at in pairs(recentSaved) do
+        if type(id) == "string" and tonumber(at) and os.time() - tonumber(at) < 600 then
+            startupState.recentHopJobs[id] = tonumber(at)
+        end
+    end
+end
+local function validPublicJob(id)
+    return type(id) == "string" and #id == 36
+        and string.sub(id, 9, 9) == "-" and string.sub(id, 14, 14) == "-"
+        and string.sub(id, 19, 19) == "-" and string.sub(id, 24, 24) == "-"
+        and #string.gsub(id, "-", "") == 32
+        and string.match(string.gsub(id, "-", ""), "^[%da-fA-F]+$") ~= nil
+end
+local function availableHopJob(id)
+    return validPublicJob(id) and id ~= game.JobId
+        and (not startupState.recentHopJobs[id] or os.time() - startupState.recentHopJobs[id] >= 600)
+        and (not startupState.failedHopJobs[id] or os.clock() >= startupState.failedHopJobs[id])
+end
+local function rememberHopJob(id)
+    if not id then return end
+    startupState.recentHopJobs[id] = os.time()
+    for old, at in pairs(startupState.recentHopJobs) do
+        if os.time() - at >= 600 then startupState.recentHopJobs[old] = nil end
+    end
+    local ok, err = pcall(function()
+        TeleportService:SetTeleportSetting("VichopRecentHopJobs", startupState.recentHopJobs)
+    end)
+    if not ok then warn("[Vichop] Recent hop history could not be saved: " .. tostring(err)) end
+end
+local function rejectHopJob(id)
+    if not id or id == "" then return end
+    startupState.failedHopJobs[id] = os.clock() + 120
+    if startupState.serverCache.details then startupState.serverCache.details[id] = nil end
+    for index = #startupState.serverCache.ids, 1, -1 do
+        if startupState.serverCache.ids[index] == id then table.remove(startupState.serverCache.ids, index) end
+    end
+end
+local function pruneSessionMaps()
+    local now = os.clock()
+    local wallNow = os.time()
+    for id, untilAt in pairs(startupState.failedHopJobs) do
+        if type(untilAt) ~= "number" or now >= untilAt then
+            startupState.failedHopJobs[id] = nil
+        end
+    end
+    for id, at in pairs(startupState.recentHopJobs) do
+        if type(at) ~= "number" or wallNow - at >= 600 then
+            startupState.recentHopJobs[id] = nil
+        end
+    end
+    if #startupState.serverCache.ids > 200 then
+        for index = #startupState.serverCache.ids, 201, -1 do
+            startupState.serverCache.details[startupState.serverCache.ids[index]] = nil
+            table.remove(startupState.serverCache.ids, index)
+        end
+    end
+    for index = #startupState.leaseStats.searchTimes, 1, -1 do
+        local at = tonumber(startupState.leaseStats.searchTimes[index])
+        if not at or wallNow - at > 60 or at > wallNow + 5 then
+            table.remove(startupState.leaseStats.searchTimes, index)
+        end
+    end
+    local liveIds = {}
+    for _, id in ipairs(startupState.serverCache.ids) do liveIds[id] = true end
+    for id in pairs(startupState.serverCache.details) do
+        if not liveIds[id] then startupState.serverCache.details[id] = nil end
+    end
+    local rejectCount = 0
+    for _ in pairs(startupState.rejectedCalls) do rejectCount += 1 end
+    if rejectCount > 200 then startupState.rejectedCalls = {} end
+end
+startupState.reservePoolScript = [[
+local n = #KEYS / 2
+local start = tonumber(ARGV[3])
+for offset = 0, n - 1 do
+  local index = ((start + offset - 1) % n) + 1
+  if redis.call('EXISTS', KEYS[index * 2]) == 0 then
+    local value = redis.call('SET', KEYS[index * 2 - 1], ARGV[1] .. '|RESERVED', 'NX', 'EX', ARGV[2])
+    if value then return index end
+  end
+end
+return 0
+]]
+local reservationRetryAt, reservationFailures = 0, 0
+local function reserveHopPool(ids)
+    if #ids == 0 then return nil, "no eligible candidates" end
+    local owner = tostring(player.UserId) .. ":" .. HttpService:GenerateGUID(false)
+    local keys = {}
+    for _, id in ipairs(ids) do
+        table.insert(keys, hopLeaseKey(id))
+        table.insert(keys, hopSearchedKey(id))
+    end
+    local index, err = redisEval(startupState.reservePoolScript, keys,
+        { owner, startupState.RESERVATION_TTL_SECONDS, startupState.serverRng:NextInteger(1, #ids) })
+    if index == nil then
+        reservationFailures += 1
+        reservationRetryAt = os.clock() + math.min(30, 2 ^ math.min(reservationFailures, 5))
+        return nil, err
+    end
+    reservationFailures = 0
+    reservationRetryAt = 0
+    index = tonumber(index)
+    if not index then return nil, "invalid reservation index" end
+    if index == 0 then
+        if startupState.hopStats then startupState.hopStats.conflicts += 1 end
+        return nil, "all candidates are reserved, occupied, or searched"
+    end
+    if index < 1 or index > #ids or index % 1 ~= 0 then
+        return nil, "out-of-range reservation index"
+    end
+    local id = ids[index]
+    startupState.pendingHopReservation = { id = id, owner = owner, at = os.time() }
+    return id
+end
+local function redisResult(command)
+    local result = httpCall("POST", UPSTASH_REST_URL, HttpService:JSONEncode(command))
+    if not result.ok then return nil, result.detail end
+    local ok, envelope = pcall(function() return HttpService:JSONDecode(result.body) end)
+    if not ok or type(envelope) ~= "table" or envelope.error then
+        return nil, "invalid Upstash response"
+    end
+    return envelope.result
+end
+local function loadSharedServerCache()
+    local value, err = redisResult({ "GET", hopNamespace() .. "public-cache" })
+    if value == nil then return nil, err or "shared candidate cache is empty" end
+    if type(value) ~= "string" then return nil, "shared candidate cache was malformed" end
+    local ok, data = pcall(function() return HttpService:JSONDecode(value) end)
+    if not ok or type(data) ~= "table" or type(data.ids) ~= "table"
+        or type(data.details) ~= "table"
+        or type(data.generation) ~= "string" or not tonumber(data.expiresAt)
+        or tonumber(data.expiresAt) <= os.time() then
+        return nil, "shared candidate cache was stale or malformed"
+    end
+    return data
+end
+local function freshCandidate(id, details)
+    local item = type(details) == "table" and details[id]
+    local playing = item and tonumber(item.playing)
+    local capacity = item and tonumber(item.maxPlayers)
+    local observed = item and tonumber(item.observedAt)
+    return availableHopJob(id) and playing and playing >= 0
+        and playing <= startupState.ALT_HOP_TARGET_MAX and capacity and capacity > playing
+        and observed and os.time() - observed >= -5 and os.time() - observed <= 45
+end
+local function publishSharedServerCache()
+    startupState.serverCache.generation = HttpService:GenerateGUID(false)
+    local payload = HttpService:JSONEncode({ ids = startupState.serverCache.ids, details = startupState.serverCache.details,
+        cursor = startupState.serverCache.cursor, generation = startupState.serverCache.generation,
+        expiresAt = os.time() + 40 })
+    local result, err = redisResult({ "SETEX", hopNamespace() .. "public-cache", 40, payload })
+    if result ~= "OK" then return false, err or "shared cache write was not confirmed" end
+    saveServerCache()
+    return true
+end
+local function acquireCacheRefreshLock()
+    local owner = tostring(player.UserId) .. ":" .. HttpService:GenerateGUID(false)
+    local result, err = redisResult({ "SET", hopNamespace() .. "cache-refresh", owner,
+        "NX", "EX", 15 })
+    if result == "OK" then return owner end
+    if result == nil and err then return nil, err end
+    return nil, "another searcher is refreshing the server list"
+end
+local function releaseCacheRefreshLock(owner)
+    if owner then
+        redisEval(startupState.releaseLeaseScript, { hopNamespace() .. "cache-refresh" }, { owner })
+    end
+end
+local function findLowPopulationServer(roster, depth)
+    depth = depth or 0
+    if os.clock() < reservationRetryAt then
+        return nil, string.format("reservation retry in %.1fs", reservationRetryAt - os.clock())
+    end
+    roster = roster or startupState.cachedRoster or {}
+    local occupiedBySearcher = {}
+    for name, entry in pairs(roster) do
+        if name ~= string.lower(player.Name) and type(entry) == "table"
+            and not entry.main and type(entry.job) == "string"
+            and tonumber(entry.at) and os.time() - tonumber(entry.at) <= startupState.PRESENCE_TTL_SECONDS then
+            occupiedBySearcher[entry.job] = true
+        end
+    end
+    local now = os.clock()
+    if now < serverListRetryAt and #startupState.serverCache.ids == 0 then
+        return nil, string.format("server list retry in %.1fs", serverListRetryAt - now)
+    end
+    if now >= startupState.serverCache.expires and #startupState.serverCache.ids > 0 then
+        startupState.serverCache.ids = {}
+        startupState.serverCache.details = {}
+        startupState.serverCache.cursor = nil
+        startupState.serverCache.exhausted = false
+        saveServerCache()
+    end
+    local cacheRefreshOwner = nil
+    if #startupState.serverCache.ids == 0 and not startupState.serverCache.exhausted then
+        local shared = loadSharedServerCache()
+        if shared and shared.generation ~= startupState.serverCache.generation then
+            startupState.serverCache.ids = shared.ids
+            startupState.serverCache.details = type(shared.details) == "table" and shared.details or {}
+            startupState.serverCache.cursor = type(shared.cursor) == "string" and shared.cursor or nil
+            startupState.serverCache.exhausted = startupState.serverCache.cursor == nil
+            startupState.serverCache.generation = shared.generation
+            startupState.serverCache.expires = os.clock() + math.min(40, tonumber(shared.expiresAt) - os.time())
+            saveServerCache()
+        end
+        if #startupState.serverCache.ids == 0 and not startupState.serverCache.exhausted then
+            local lockOwner, lockError = acquireCacheRefreshLock()
+            if not lockOwner then return nil, lockError end
+            cacheRefreshOwner = lockOwner
+        end
+    end
+    local scanned = 0
+    while #startupState.serverCache.ids == 0 and not startupState.serverCache.exhausted and scanned < 5 do
+        if os.clock() < serverListRetryAt then break end
+        local url = "https://games.roblox.com/v1/games/" .. tostring(game.PlaceId)
+            .. "/servers/Public?sortOrder=Asc&excludeFullGames=true&limit=100"
+        if startupState.serverCache.cursor then url ..= "&cursor=" .. HttpService:UrlEncode(startupState.serverCache.cursor) end
+        local response, requestError = web("GET", url, { ["Accept"] = "application/json" })
+        local status = response and tonumber(response.StatusCode or response.status_code or response.Status)
+        if not response or not status or status < 200 or status >= 300 then
+            releaseCacheRefreshLock(cacheRefreshOwner)
+            serverListFailures += 1
+            local delay = math.min(30, 2 ^ math.min(serverListFailures, 5))
+            if status ~= 429 then delay = math.min(delay, 5) end
+            local headers = response and (response.Headers or response.headers)
+            local retryAfter = type(headers) == "table"
+                and tonumber(headers["Retry-After"] or headers["retry-after"])
+            if status == 429 and retryAfter then delay = math.max(delay, math.min(120, retryAfter)) end
+            serverListRetryAt = os.clock() + delay + startupState.serverRng:NextNumber(0, 0.5)
+            return nil, status and ("server-list HTTP " .. tostring(status))
+                or (requestError or "server-list response had no HTTP status")
+        end
+        local decoded, page = pcall(function()
+            return HttpService:JSONDecode(response.Body or response.body or "")
+        end)
+        if not decoded or type(page) ~= "table" or type(page.data) ~= "table"
+            or (#page.data == 0 and next(page.data) ~= nil)
+            or (page.nextPageCursor ~= nil and type(page.nextPageCursor) ~= "string") then
+            releaseCacheRefreshLock(cacheRefreshOwner)
+            serverListFailures += 1
+            serverListRetryAt = os.clock() + math.min(10, 2 ^ math.min(serverListFailures, 4))
+            return nil, "empty or malformed public server list"
+        end
+        serverListFailures = 0
+        serverListRetryAt = 0
+        scanned += 1
+        local seen = {}
+        for _, server in ipairs(page.data) do
+            if type(server) == "table" then
+                local id, playing, capacity = server.id, tonumber(server.playing), tonumber(server.maxPlayers)
+                if availableHopJob(id) and not occupiedBySearcher[id]
+                    and playing and playing >= 0 and playing % 1 == 0
+                    and playing <= startupState.ALT_HOP_TARGET_MAX and capacity and capacity > playing
+                    and not seen[id] then
+                    seen[id] = true
+                    table.insert(startupState.serverCache.ids, id)
+                    startupState.serverCache.details[id] = { playing = playing, maxPlayers = capacity,
+                        observedAt = os.time() }
+                end
+            end
+        end
+        startupState.serverCache.expires = os.clock() + 45
+        local cursor = page.nextPageCursor
+        startupState.serverCache.cursor = type(cursor) == "string" and cursor ~= "" and cursor or nil
+        startupState.serverCache.exhausted = startupState.serverCache.cursor == nil
+        saveServerCache()
+    end
+    if cacheRefreshOwner then
+        local published, publishError = publishSharedServerCache()
+        releaseCacheRefreshLock(cacheRefreshOwner)
+        if not published then return nil, "shared cache unavailable: " .. tostring(publishError) end
+    end
+    if #startupState.serverCache.ids > 0 then
+        local pool = {}
+        for _, id in ipairs(startupState.serverCache.ids) do
+            if freshCandidate(id, startupState.serverCache.details) and not occupiedBySearcher[id] then
+                table.insert(pool, id)
+            end
+        end
+        if #pool > 0 then
+            local id, reserveError = reserveHopPool(pool)
+            if id then return id end
+            if reserveError ~= "all candidates are reserved, occupied, or searched" then
+                return nil, "reservation unavailable: " .. tostring(reserveError)
+            end
+        end
+        startupState.serverCache.ids = {}
+        startupState.serverCache.details = {}
+        saveServerCache()
+    end
+    if startupState.serverCache.cursor and depth < 2 then
+        return findLowPopulationServer(roster, depth + 1)
+    end
+    if startupState.serverCache.exhausted then
+        startupState.serverCache.cursor = nil
+        startupState.serverCache.exhausted = false
+        startupState.serverCache.expires = os.clock() + 10
+        serverListRetryAt = math.max(serverListRetryAt, os.clock() + 10)
+        saveServerCache()
+        return nil, "no eligible public server found; refreshing the list shortly"
+    end
+    serverListRetryAt = math.max(serverListRetryAt, os.clock() + 0.5)
+    return nil, "no eligible server in this batch; continuing with the next cursor"
+end
+
+startupState.currentLeaseOwner = nil
+startupState.currentLeaseReady = false
+startupState.duplicateCurrentServer = false
+startupState.searchedThisJob = false
+startupState.currentLeaseScript = [[
+if redis.call('GET', KEYS[1]) == ARGV[1] then
+  redis.call('SET', KEYS[1], ARGV[2], 'EX', ARGV[3])
+  return 1
+end
+return 0
+]]
+startupState.markSearchedScript = [[
+if redis.call('SET', KEYS[1], ARGV[1], 'NX', 'EX', ARGV[2]) then
+  return redis.call('INCR', KEYS[2])
+end
+return 0
+]]
+local incomingOk, incomingRaw = startupProtected("incoming reservation setting", function()
+    return TeleportService:GetTeleportSetting("VichopIncomingReservation")
+end)
+startupState.incomingReservation = nil
+if incomingOk and type(incomingRaw) == "string" then
+    local decodedOk, decoded = pcall(function() return HttpService:JSONDecode(incomingRaw) end)
+    if decodedOk and type(decoded) == "table" and decoded.id == game.JobId
+        and type(decoded.owner) == "string" and tonumber(decoded.startedAt)
+        and os.time() - tonumber(decoded.startedAt) <= startupState.RESERVATION_TTL_SECONDS then
+        startupState.incomingReservation = decoded
+    end
+end
+local savedCurrentOk, savedCurrentRaw = startupProtected("current occupancy setting", function()
+    return TeleportService:GetTeleportSetting("VichopCurrentLease")
+end)
+startupState.savedCurrentLease = nil
+if savedCurrentOk and type(savedCurrentRaw) == "string" then
+    local decodedOk, decoded = pcall(function() return HttpService:JSONDecode(savedCurrentRaw) end)
+    if decodedOk and type(decoded) == "table" and decoded.id == game.JobId
+        and type(decoded.owner) == "string" then
+        startupState.savedCurrentLease = decoded
+    end
+end
+startupState.leaseStats = { checked = 0, conflicts = 0, duplicateArrivals = 0,
+    teleportFailures = 0, robloxRequests = 0, upstashRequests = 0,
+    teleportSeconds = 0, teleportCount = 0, arrivalToHopSeconds = 0, departures = 0,
+    uniqueShared = 0, searchTimes = {} }
+local statsOk, statsRaw = startupProtected("hop statistics setting", function()
+    return TeleportService:GetTeleportSetting("VichopHopStats")
+end)
+if statsOk and type(statsRaw) == "string" then
+    local decodedOk, decoded = pcall(function() return HttpService:JSONDecode(statsRaw) end)
+    if decodedOk and type(decoded) == "table" then
+        for key in pairs(startupState.leaseStats) do
+            if decoded[key] ~= nil then startupState.leaseStats[key] = decoded[key] end
+        end
+    end
+end
+if type(startupState.leaseStats.searchTimes) ~= "table" then startupState.leaseStats.searchTimes = {} end
+startupStage("shared-state settings loaded")
+startupState.hopStats = startupState.leaseStats
+startupState.arrivalClock = os.clock()
+startupState.firstDepartureRecorded = false
+local function saveHopStats()
+    local ok, encoded = pcall(function() return HttpService:JSONEncode(startupState.leaseStats) end)
+    if ok then pcall(function() TeleportService:SetTeleportSetting("VichopHopStats", encoded) end) end
+end
+local function establishCurrentLease()
+    if isMain() or startupState.currentLeaseReady then return true end
+    local key = hopLeaseKey(game.JobId)
+    if startupState.savedCurrentLease and not startupState.incomingReservation then
+        local renewed, err = redisEval(startupState.currentLeaseScript, { key },
+            { startupState.savedCurrentLease.owner .. "|OCCUPIED",
+                startupState.savedCurrentLease.owner .. "|OCCUPIED", startupState.OCCUPANCY_TTL_SECONDS })
+        if renewed == nil then return false, err end
+        if tonumber(renewed) == 1 then
+            startupState.currentLeaseOwner = startupState.savedCurrentLease.owner
+            startupState.currentLeaseReady = true
+        end
+        startupState.savedCurrentLease = nil
+    end
+    if startupState.incomingReservation then
+        local owner = startupState.incomingReservation.owner
+        local promoted, err = redisEval(startupState.currentLeaseScript, { key },
+            { owner .. "|RESERVED", owner .. "|OCCUPIED", startupState.OCCUPANCY_TTL_SECONDS })
+        if promoted == nil then return false, err end
+        if tonumber(promoted) == 1 then
+            startupState.currentLeaseOwner = owner
+            startupState.currentLeaseReady = true
+            startupState.leaseStats.teleportCount += 1
+            startupState.leaseStats.teleportSeconds += math.max(0, os.time() - tonumber(startupState.incomingReservation.startedAt))
+            saveHopStats()
+        else
+            local held = httpCall("POST", UPSTASH_REST_URL,
+                HttpService:JSONEncode({ "GET", key }))
+            if held.ok then
+                local readOk, value = pcall(function() return HttpService:JSONDecode(held.body) end)
+                if readOk and type(value) == "table" and type(value.result) == "string" then
+                    startupState.leaseStats.duplicateArrivals += 1
+                    saveHopStats()
+                end
+            end
+            startupState.incomingReservation = nil
+        end
+    end
+    if not startupState.currentLeaseReady then
+        local owner = tostring(player.UserId) .. ":" .. HttpService:GenerateGUID(false)
+        local result = httpCall("POST", UPSTASH_REST_URL, HttpService:JSONEncode({
+            "SET", key, owner .. "|OCCUPIED", "NX", "EX", startupState.OCCUPANCY_TTL_SECONDS
+        }))
+        if not result.ok then return false, result.detail end
+        local ok, envelope = pcall(function() return HttpService:JSONDecode(result.body) end)
+        if not ok or type(envelope) ~= "table" or envelope.error then
+            return false, "invalid occupancy response"
+        end
+        if envelope.result ~= "OK" then
+            if not startupState.duplicateCurrentServer then
+                startupState.duplicateCurrentServer = true
+                startupState.leaseStats.duplicateArrivals += 1
+                saveHopStats()
+            end
+            startupState.currentLeaseReady = true
+            return true
+        end
+        startupState.currentLeaseOwner = owner
+        startupState.currentLeaseReady = true
+    end
+    startupState.incomingReservation = nil
+    if startupState.currentLeaseOwner then
+        pcall(function()
+            TeleportService:SetTeleportSetting("VichopCurrentLease",
+                HttpService:JSONEncode({ id = game.JobId, owner = startupState.currentLeaseOwner }))
+        end)
+    end
+    pcall(function() TeleportService:SetTeleportSetting("VichopIncomingReservation", "") end)
+    return true
+end
+local function renewCurrentLease()
+    if isMain() or not startupState.currentLeaseOwner then return end
+    local renewed, err = redisEval(startupState.currentLeaseScript, { hopLeaseKey(game.JobId) },
+        { startupState.currentLeaseOwner .. "|OCCUPIED", startupState.currentLeaseOwner .. "|OCCUPIED", startupState.OCCUPANCY_TTL_SECONDS })
+    if renewed == nil then
+        warn("[Vichop] Occupancy renewal failed: " .. tostring(err))
+    elseif tonumber(renewed) ~= 1 then
+        startupState.currentLeaseReady = false
+        startupState.currentLeaseOwner = nil
+        warn("[Vichop] Occupancy lease expired; reacquiring before any hop.")
+    end
+end
+local function recordCurrentSearch()
+    if isMain() or startupState.searchedThisJob then return true end
+    if not startupState.currentLeaseReady then return false, "occupancy has not been confirmed" end
+    if startupState.duplicateCurrentServer then
+        startupState.searchedThisJob = true
+        return true
+    end
+    local result, err = redisEval(startupState.markSearchedScript,
+        { hopSearchedKey(game.JobId), hopNamespace() .. "unique-count" },
+        { player.Name, startupState.SEARCHED_TTL_SECONDS })
+    if result == nil then return false, err end
+    if tonumber(result) and tonumber(result) > 0 then
+        startupState.leaseStats.uniqueShared = tonumber(result)
+        startupState.leaseStats.checked += 1
+        table.insert(startupState.leaseStats.searchTimes, os.time())
+        for index = #startupState.leaseStats.searchTimes, 1, -1 do
+            if os.time() - tonumber(startupState.leaseStats.searchTimes[index]) > 60 then
+                table.remove(startupState.leaseStats.searchTimes, index)
+            end
+        end
+    end
+    startupState.searchedThisJob = true
+    rememberHopJob(game.JobId)
+    saveHopStats()
+    return true
+end
+task.spawn(function()
+    while alive do
+        pcall(pruneSessionMaps)
+        if not isMain() and startupState.currentLeaseReady then
+            renewCurrentLease()
+            local count = redisResult({ "GET", hopNamespace() .. "unique-count" })
+            if tonumber(count) then startupState.leaseStats.uniqueShared = tonumber(count) end
+            if startupState.updateUi then pcall(startupState.updateUi) end
+        end
+        task.wait(30)
+    end
+end)
+
+local function shouldAltHop(roster)
+    roster = roster or {}
+    if startupState.duplicateCurrentServer then
+        return true, "another active alt is already in this server"
+    end
+    local mine = string.lower(player.Name)
+    local mainName = string.lower(settings.mainUsername)
+    for _, other in ipairs(Players:GetPlayers()) do
+        local otherName = string.lower(other.Name)
+        if otherName == mainName then
+            return true, "the main joined this server"
+        end
+    end
+    if #Players:GetPlayers() >= startupState.SERVER_CAPACITY then
+        return true, "this server is full"
+    end
+    for _, other in ipairs(Players:GetPlayers()) do
+        local otherName = string.lower(other.Name)
+        if other ~= player and otherName < mine and roster[otherName]
+            and roster[otherName].job == game.JobId then
+            return true, "another active alt is already in this server"
+        end
+    end
+    return false
+end
+
+local function startServerHop(serverId, reason)
+    if encounterActive() then
+        traceEvent("blocked-teleport", "blocked server hop during phase " .. startupState.phase, 2)
+        return false
+    end
+    if startupState.serverHopInProgress or (startupState.phase == "joining" and startupState.teleportStartedAt
+        and os.clock() - startupState.teleportStartedAt < 12) or not availableHopJob(serverId)
+        or not startupState.pendingHopReservation or startupState.pendingHopReservation.id ~= serverId
+        or os.time() - (startupState.pendingHopReservation.at or 0) >= startupState.RESERVATION_TTL_SECONDS - 10 then
+        return false
+    end
+    local saved, saveError = pcall(function()
+        TeleportService:SetTeleportSetting("VichopIncomingReservation",
+            HttpService:JSONEncode({ id = serverId, owner = startupState.pendingHopReservation.owner,
+                startedAt = os.time() }))
+    end)
+    if not saved then
+        releasePendingReservation()
+        setStatus("Cannot retain the destination reservation across teleport: " .. tostring(saveError))
+        return false
+    end
+    local destination = serverId
+    startupState.phase = "joining"
+    startupState.serverHopInProgress = true
+    startupState.teleportPurpose = "server-hop"
+    startupState.joinedJob = destination
+    startupState.teleportStartedAt = os.clock()
+    startupState.lastTeleport = os.clock()
+    task.spawn(function()
+        if not alive or not startupState.serverHopInProgress or startupState.joinedJob ~= destination then
+            return
+        end
+        if not isMain() and startupState.hasPublishedCall then
+            local clearOk, cleared, clearError = xpcall(clearOwnCall, startupTraceback)
+            if not clearOk or not cleared then
+                setStatus("Could not withdraw the old alt call before hopping: "
+                    .. tostring(clearOk and clearError or cleared))
+            end
+        end
+        local ok, err = pcall(function()
+            local claim = startupState.pendingHopReservation
+            if not claim or claim.id ~= serverId then error("destination reservation was lost") end
+            local renewed, renewalError = redisEval(startupState.currentLeaseScript,
+                { hopLeaseKey(serverId) },
+                { claim.owner .. "|RESERVED", claim.owner .. "|RESERVED",
+                    startupState.RESERVATION_TTL_SECONDS })
+            if tonumber(renewed) ~= 1 then
+                error("destination reservation could not be verified: " .. tostring(renewalError or renewed))
+            end
+            if startupState.hopStats and not isMain() and not startupState.firstDepartureRecorded then
+                startupState.firstDepartureRecorded = true
+                startupState.hopStats.departures += 1
+                startupState.hopStats.arrivalToHopSeconds += math.max(0, os.clock() - startupState.arrivalClock)
+                saveHopStats()
+            end
+            TeleportService:TeleportToPlaceInstance(game.PlaceId, serverId, player)
+        end)
+        if not alive or startupState.joinedJob ~= destination then
+            return
+        end
+        if ok then
+            setStatus("Server hop initiated: " .. tostring(reason)
+                .. ". Random destination had 4 or fewer players when listed."
+                .. " Potassium autoexec will restart Vichop after arrival.")
+        else
+            if startupState.hopStats then startupState.hopStats.teleportFailures += 1; saveHopStats() end
+            rejectHopJob(serverId)
+            releasePendingReservation()
+            pcall(function() TeleportService:SetTeleportSetting("VichopIncomingReservation", "") end)
+            startupState.phase = "idle"
+            startupState.serverHopInProgress = false
+            startupState.teleportPurpose = nil
+            startupState.teleportStartedAt = nil
+            startupState.joinedJob = nil
+            if not isMain() then startupState.nextAltHopAllowedAt = os.clock() + startupState.ALT_HOP_RETRY_INTERVAL end
+            task.spawn(writePresence)
+            if isMain() then
+                startupState.pendingHuntHop = true
+            end
+            setStatus("Server-hop initiation failed: " .. tostring(err))
+        end
+    end)
+    return true
+end
+
+startupState.postHuntHopSearching = false
+local tryJoin
+startupState.prefetchBusy = false
+startupState.prefetchedJob = nil
+if not isMain() then
+    startupState.prefetchBusy = true
+    startupStage("searcher: prefetching public server candidates")
+    task.spawn(function()
+        while alive and game.PlaceId <= 0 do task.wait(0.1) end
+        if alive then
+            local ok, selected = startupProtected("public server prefetch", findLowPopulationServer)
+            if ok and selected and startupState.pendingHopReservation
+                and startupState.pendingHopReservation.id == selected then
+                if searcherTargetReady and findTarget() then
+                    releasePendingReservation()
+                else
+                    startupState.prefetchedJob = selected
+                end
+                startupStage("searcher: prefetched candidate reserved")
+            elseif ok then
+                startupStage("searcher: no prefetched candidate; discovery will retry")
+            end
+        end
+        startupState.prefetchBusy = false
+    end)
+end
+local function startPostHuntHop()
+    if startupState.postHuntHopSearching or startupState.serverHopInProgress or not startupState.pendingHuntHop
+        or os.clock() - startupState.lastPostHuntHopAttempt < 2 then
+        return
+    end
+    startupState.postHuntHopSearching = true
+    startupState.lastPostHuntHopAttempt = os.clock()
+    task.spawn(function()
+        local ok, err = xpcall(function()
+        local roster, rosterError = readPresenceRoster()
+        if not roster then
+            setStatus("Post-hunt hop waiting: roster read failed: " .. tostring(rosterError))
+            startupState.postHuntHopSearching = false
+            return
+        end
+        local serverId, hopError = findLowPopulationServer(roster)
+        if not serverId then
+            setStatus("Post-hunt hop waiting: " .. tostring(hopError))
+            startupState.postHuntHopSearching = false
+            return
+        end
+        local latest, pollError = poll()
+        if not latest then
+            releasePendingReservation()
+            setStatus("Post-hunt hop postponed because the call queue could not be checked: " .. tostring(pollError))
+            startupState.postHuntHopSearching = false
+            return
+        end
+        if not startupState.pendingHuntHop or startupState.phase ~= "idle" or encounterActive() then
+            if encounterActive() then
+                traceEvent("blocked-teleport", "blocked post-hunt hop during " .. startupState.phase, 2)
+            end
+            releasePendingReservation()
+            startupState.postHuntHopSearching = false
+            return
+        end
+        local freshRoster = roster
+        if #callsFromStored(latest) > 0 then
+            local rosterError
+            freshRoster, rosterError = readPresenceRoster()
+            if not freshRoster then
+                releasePendingReservation()
+                setStatus("Post-hunt hop postponed: alt player counts could not be checked: " .. tostring(rosterError))
+                startupState.postHuntHopSearching = false
+                return
+            end
+        end
+        local queued = bestJoinableCall(latest, freshRoster, true)
+        if queued and tryJoin and startupState.pendingHuntHop and startupState.phase == "idle" then
+            releasePendingReservation()
+            setStatus("A fresh alt call arrived during server selection. Joining that server first.")
+            tryJoin(queued)
+            startupState.postHuntHopSearching = false
+            return
+        end
+        startupState.pendingHuntHop = false
+        if not startServerHop(serverId, "the vicious bee is gone") then
+            releasePendingReservation()
+            startupState.pendingHuntHop = true
+        end
+        startupState.postHuntHopSearching = false
+        end, startupTraceback)
+        if not ok then
+            if not startupState.serverHopInProgress then releasePendingReservation() end
+            setStatus("Post-hunt hop error: " .. tostring(err))
+        end
+        startupState.postHuntHopSearching = false
+    end)
+end
+
+startupState.coordinationFailures = 0
+startupState.nextCoordinationAttempt = 0
+local function runPresenceCycle()
+    if startupState.presenceBusy or not alive then
+        return
+    end
+    if isMain() and not (mainStartup.gameReady and mainStartup.diskScanReady) then return end
+    if not isMain() and not searcherTargetReady then return end
+    if not isMain() and os.clock() < startupState.nextCoordinationAttempt then return end
+    local checkedTarget = not isMain() and findTarget() or nil
+    if not isMain() and not startupState.serverHopInProgress then
+        if not startupState.currentLeaseReady then
+            startupState.presenceBusy = true
+            local established, leaseError = establishCurrentLease()
+            startupState.presenceBusy = false
+            if not established then
+                startupState.coordinationFailures += 1
+                startupState.nextCoordinationAttempt = os.clock() + math.min(30, 2 ^ math.min(startupState.coordinationFailures, 5))
+                setStatus("Waiting for shared occupancy: " .. tostring(leaseError))
+                return
+            end
+        end
+        if not startupState.searchedThisJob then
+            startupState.presenceBusy = true
+            local recorded, recordError = recordCurrentSearch()
+            startupState.presenceBusy = false
+            if not recorded then
+                startupState.coordinationFailures += 1
+                startupState.nextCoordinationAttempt = os.clock() + math.min(30, 2 ^ math.min(startupState.coordinationFailures, 5))
+                setStatus("Could not record this search: " .. tostring(recordError))
+                return
+            end
+        end
+        startupState.coordinationFailures = 0
+        startupState.nextCoordinationAttempt = 0
+    end
+    if startupState.serverHopInProgress and startupState.teleportStartedAt
+        and os.clock() - startupState.teleportStartedAt >= 30
+        and os.clock() - startupState.teleportStartedAt < startupState.HOP_START_TIMEOUT_SECONDS then
+        setStatus("Server hop has not completed. Waiting briefly for Roblox before retrying.")
+        return
+    end
+    if startupState.serverHopInProgress and startupState.teleportStartedAt
+        and os.clock() - startupState.teleportStartedAt >= startupState.HOP_START_TIMEOUT_SECONDS then
+        if startupState.hopStats then startupState.hopStats.teleportFailures += 1; saveHopStats() end
+        rejectHopJob(startupState.joinedJob)
+        releasePendingReservation()
+        pcall(function() TeleportService:SetTeleportSetting("VichopIncomingReservation", "") end)
+        if isMain() then startupState.pendingHuntHop = true end
+        startupState.serverHopInProgress = false
+        startupState.teleportPurpose = nil
+        startupState.teleportStartedAt = nil
+        startupState.joinedJob = nil
+        startupState.phase = "idle"
+        task.spawn(writePresence)
+        setStatus("Server hop did not leave before the reservation expired. Retrying.")
+    end
+    local localIsMain = isMain()
+    local mainHere = not localIsMain and Players:FindFirstChild(settings.mainUsername) ~= nil
+    if not localIsMain and (mainHere or not checkedTarget
+        or #Players:GetPlayers() >= startupState.SERVER_CAPACITY) then
+        if #Players:GetPlayers() >= startupState.SERVER_CAPACITY
+            and (startupState.lastPresenceUpdate == 0
+                or os.clock() - startupState.lastPresenceUpdate >= 10) then
+            local wrote, writeError = writePresence()
+            startupState.lastPresenceUpdate = wrote and os.clock() or (os.clock() - 5)
+            if not wrote then setStatus("Full-server player count update failed: " .. tostring(writeError)) end
+        end
+        if #Players:GetPlayers() >= startupState.SERVER_CAPACITY and startupState.hasPublishedCall
+            and not startupState.callClearBusy
+            and os.clock() - startupState.lastCallClearAttempt >= 10 then
+            startupState.callClearBusy = true
+            startupState.lastCallClearAttempt = os.clock()
+            task.spawn(function()
+                local ok, cleared, clearError = xpcall(clearOwnCall, startupTraceback)
+                startupState.callClearBusy = false
+                if not ok or not cleared then
+                    setStatus("Could not withdraw the full-server call: " .. tostring(ok and clearError or cleared))
+                end
+            end)
+        end
+        if startupState.prefetchBusy then return end
+        if startupState.serverHopInProgress or (not mainHere
+            and #Players:GetPlayers() < startupState.SERVER_CAPACITY
+            and os.clock() < startupState.testCallHoldUntil)
+            or os.clock() < startupState.nextAltHopAllowedAt
+            or os.clock() - startupState.lastAltHopAttempt < startupState.ALT_HOP_RETRY_INTERVAL
+            or (not mainHere and os.clock() - (startupState.arrivalClock or os.clock())
+                < startupState.ALT_MIN_STAY_SECONDS + (player.UserId % 6) * 2) then
+            return
+        end
+        startupState.presenceBusy = true
+        startupState.lastAltHopAttempt = os.clock()
+        setStatus(mainHere and "Main joined. Choosing another server for this alt."
+            or "No vicious target. Choosing a random low-population server.")
+        local serverId, hopError = startupState.prefetchedJob, nil
+        startupState.prefetchedJob = nil
+        if not serverId then serverId, hopError = findLowPopulationServer() end
+        if not serverId then
+            if not mainHere and #Players:GetPlayers() < startupState.SERVER_CAPACITY and findTarget() then
+                setStatus("A vicious target appeared before the fallback hop. Staying to call the main.")
+            else
+                setStatus("No eligible server yet: " .. tostring(hopError) .. ". Retrying discovery.")
+            end
+        elseif not mainHere and #Players:GetPlayers() < startupState.SERVER_CAPACITY and findTarget() then
+            releasePendingReservation()
+            setStatus("A vicious target appeared before the hop. Staying to call the main.")
+        else
+            if not isMain() then
+                if not waitUntilServerReady() then
+                    startupState.presenceBusy = false
+                    return
+                end
+                if not mainHere and #Players:GetPlayers() < startupState.SERVER_CAPACITY and findTarget() then
+                    releasePendingReservation()
+                    setStatus("A vicious target appeared during the hop delay. Staying to call the main.")
+                    startupState.presenceBusy = false
+                    return
+                end
+            end
+            if not startServerHop(serverId, mainHere and "the main joined this server" or "no vicious bee in this server") then
+                releasePendingReservation()
+            end
+        end
+        startupState.presenceBusy = false
+        return
+    end
+    startupState.presenceBusy = true
+    local presenceInterval = checkedTarget and 10 or startupState.PRESENCE_INTERVAL
+    if startupState.lastPresenceUpdate == 0 or os.clock() - startupState.lastPresenceUpdate >= presenceInterval then
+        local destinationJob = startupState.serverHopInProgress and startupState.teleportPurpose == "server-hop"
+            and startupState.joinedJob ~= "" and startupState.joinedJob or nil
+        local wrote, writeError = writePresence(destinationJob)
+        if wrote then
+            startupState.lastPresenceUpdate = os.clock()
+        else
+            startupState.lastPresenceUpdate = os.clock() - presenceInterval + 5
+            setStatus("Presence update failed: " .. tostring(writeError))
+        end
+    end
+    if localIsMain then
+        startupState.presenceBusy = false
+        return
+    end
+    local roster = startupState.cachedRoster
+    if startupState.lastRosterRead == 0 or os.clock() - startupState.lastRosterRead >= 30 then
+        local fresh, rosterError = readPresenceRoster()
+        if fresh then
+            roster = fresh
+            startupState.cachedRoster = fresh
+            startupState.lastRosterRead = os.clock()
+        else
+            setStatus("Server roster unavailable: " .. tostring(rosterError))
+        end
+    end
+    local targetHere = findTarget()
+    if targetHere and startupState.prefetchedJob then
+        startupState.prefetchedJob = nil
+        releasePendingReservation()
+    end
+    local shouldHop, reason = shouldAltHop(roster)
+    local mainHasJoined = reason == "the main joined this server"
+    if targetHere and not mainHasJoined and reason ~= "this server is full"
+        and reason ~= "another active alt is already in this server"
+        and os.clock() >= startupState.testCallHoldUntil then
+        -- Keep the call fresh while the main finishes another Vicious Bee.
+        startupState.presenceBusy = false
+        return
+    end
+    if not shouldHop and startupState.VICHOP_MODE and not targetHere then
+        shouldHop, reason = true, "no vicious bee in this server"
+    end
+    local retryInterval = startupState.VICHOP_MODE and startupState.ALT_HOP_RETRY_INTERVAL or 30
+    if not shouldHop or startupState.serverHopInProgress or os.clock() < startupState.nextAltHopAllowedAt
+        or os.clock() - startupState.lastAltHopAttempt < retryInterval
+        or (not mainHasJoined and os.clock() - (startupState.arrivalClock or os.clock())
+            < startupState.ALT_MIN_STAY_SECONDS + (player.UserId % 6) * 2)
+        or (startupState.phase == "joining" and startupState.teleportStartedAt and os.clock() - startupState.teleportStartedAt < 12) then
+        startupState.presenceBusy = false
+        return
+    end
+    if not mainHasJoined and #Players:GetPlayers() < startupState.SERVER_CAPACITY
+        and os.clock() < startupState.testCallHoldUntil then
+        startupState.presenceBusy = false
+        return
+    end
+    if not mainHasJoined and not startupState.duplicateCurrentServer
+        and reason ~= "this server is full" and reason ~= "no vicious bee in this server" and startupState.hasPublishedCall
+        and os.clock() - startupState.lastCallPublishedAt < 25 then
+        startupState.presenceBusy = false
+        return
+    end
+    startupState.lastAltHopAttempt = os.clock()
+    if os.clock() - startupState.lastRosterRead > 2 then
+        local fresh, rosterError = readPresenceRoster()
+        if fresh then
+            roster = fresh
+            startupState.cachedRoster = fresh
+            startupState.lastRosterRead = os.clock()
+        else
+            warn("[Vicious] Server roster unavailable; trying to hop anyway: " .. tostring(rosterError))
+        end
+    end
+    setStatus("Finding a low-population server because " .. tostring(reason) .. ".")
+    local serverId, hopError = findLowPopulationServer()
+    if not serverId then
+        setStatus("No eligible server yet: " .. tostring(hopError) .. ". Retrying discovery.")
+    end
+    if reason ~= "the main joined this server" and #Players:GetPlayers() < startupState.SERVER_CAPACITY
+        and os.clock() < startupState.testCallHoldUntil then
+        startupState.presenceBusy = false
+        return
+    end
+    if reason ~= "the main joined this server" and not startupState.duplicateCurrentServer
+        and reason ~= "this server is full" and reason ~= "no vicious bee in this server"
+        and startupState.hasPublishedCall and os.clock() - startupState.lastCallPublishedAt < 25 then
+        startupState.presenceBusy = false
+        return
+    end
+    if reason == "no vicious bee in this server" and findTarget() then
+        releasePendingReservation()
+        setStatus("A vicious target appeared before the hop. Staying to send the main a call.")
+        startupState.presenceBusy = false
+        return
+    end
+    if serverId and not isMain() then
+        if not waitUntilServerReady() then
+            startupState.presenceBusy = false
+            return
+        end
+        if reason == "no vicious bee in this server" and findTarget() then
+            releasePendingReservation()
+            setStatus("A vicious target appeared during the hop delay. Staying to call the main.")
+            startupState.presenceBusy = false
+            return
+        end
+    end
+    if serverId and not startServerHop(serverId, reason) then releasePendingReservation() end
+    startupState.presenceBusy = false
+end
+
+task.spawn(function()
+    while alive do
+        local ok, err = xpcall(runPresenceCycle, startupTraceback)
+        if not ok then
+            startupState.presenceBusy = false
+            setStatus("Alt hop loop error: " .. tostring(err) .. ". Retrying.")
+        end
+        task.wait(1)
+    end
+end)
+
+local function beginHunt(data)
+    releaseHover()
+    releaseApproach()
+    restoreCombatSpeed()
+    startupState.combatConfirmed = false
+    startupState.combatHealthWas = nil
+    startupState.combatLastHealth = nil
+    startupState.combatPriorHealth = nil
+    startupState.lastCombatActivityAt = 0
+    startupState.completionStartedAt = 0
+    startupState.activationStartedAt = 0
+    startupState.approachAvoidTarget = nil
+    startupState.approachAvoidUntil = 0
+    startupState.warningOverride = false
+    if startupState.phase == "joining" and startupState.teleportPurpose == "server-hop" then
+        startupState.serverHopInProgress = false
+        startupState.teleportPurpose = nil
+        startupState.teleportStartedAt = nil
+        startupState.joinedJob = nil
+    end
+    startupState.pendingHuntHop = false
+    startupState.pendingHuntHopAt = 0
+    startupState.nextBeeCountAt = 0
+    startupState.lastBeeWaitStatusAt = 0
+    startupState.huntStartedAt = os.clock()
+    startupState.pepperRiseDone = false
+    startupState.pepperRiseGoal = nil
+    startupState.orbitAngle = 0
+    startupState.encounterResolved = false
+    startupState.targetLostAt = 0
+    startupState.defeatAlertAt = nil
+    local initialBeePosition, initialBee = findViciousBee()
+    startupState.huntSawBee = initialBeePosition ~= nil
+    startupState.lastBeeKey = initialBee and viciousKey(initialBee.Name) or viciousKey(data.beeName)
+    if initialBee then recordBeeIdentity(initialBee) end
+    startupState.lastBeeSeenAt = startupState.huntSawBee and startupState.huntStartedAt or 0
+    startupState.fieldName = data.field
+    startupState.activeCallKey = nil
+    if typeof(data.x) == "number" and typeof(data.z) == "number" then
+        startupState.thornGoal = Vector3.new(data.x, typeof(data.y) == "number" and data.y or 0, data.z)
+    end
+    startupState.phase = "claim"
+    setStatus("In the server. Claiming a hive.")
+end
+
+tryJoin = function(data)
+    if startupState.serverHopInProgress then return end
+    if encounterActive() then
+        traceEvent("blocked-teleport", "blocked teleport during phase " .. startupState.phase, 2)
+        return
+    end
+    local call, why = validateCall(data)
+    if not call then
+        startupState.phase = "idle"
+        setStatus("Invalid call: " .. tostring(why))
+        if type(data) == "table" and data.job and data.at then
+            startupState.rejectedCalls[tostring(data.job) .. "|" .. tostring(data.at)] = why
         end
         return
     end
