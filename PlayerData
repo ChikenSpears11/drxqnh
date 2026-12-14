@@ -1,0 +1,365 @@
+-- PlayerData: read-only Bee Swarm Simulator dashboard.
+-- Run on the client. Press RightShift to show or hide it.
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local UserInputService = game:GetService("UserInputService")
+local player = Players.LocalPlayer
+local guiParent = player:WaitForChild("PlayerGui")
+local previous = guiParent:FindFirstChild("PlayerData")
+if previous then previous:Destroy() end
+
+local function module(name)
+    local source = ReplicatedStorage:FindFirstChild(name)
+    if not source then return nil end
+    local ok, value = pcall(require, source)
+    return ok and value or nil
+end
+
+local cache = module("ClientStatCache")
+local function stats()
+    if not cache then cache = module("ClientStatCache") end
+    if not cache or type(cache.Get) ~= "function" then return nil end
+    local ok, value = pcall(cache.Get, cache)
+    return ok and type(value) == "table" and value or nil
+end
+
+local function sortedKeys(t)
+    local keys = {}
+    if type(t) ~= "table" then return keys end
+    for key in pairs(t) do table.insert(keys, key) end
+    table.sort(keys, function(a, b) return tostring(a) < tostring(b) end)
+    return keys
+end
+
+local function pretty(value, depth)
+    if value == nil then return "Unavailable" end
+    if type(value) ~= "table" then return tostring(value) end
+    depth = depth or 0
+    if depth >= 2 then return "{…}" end
+    local parts = {}
+    for _, key in ipairs(sortedKeys(value)) do
+        if #parts >= 12 then table.insert(parts, "…") break end
+        table.insert(parts, tostring(key) .. ": " .. pretty(value[key], depth + 1))
+    end
+    return #parts > 0 and table.concat(parts, ", ") or "Empty"
+end
+
+local function firstTable(data, names)
+    if type(data) ~= "table" then return nil end
+    for _, key in ipairs(names) do
+        if type(data[key]) == "table" then return data[key] end
+    end
+end
+
+local function inventoryRows()
+    local screen = guiParent:FindFirstChild("ScreenGui")
+    local menus = screen and screen:FindFirstChild("Menus")
+    local children = menus and menus:FindFirstChild("Children")
+    local eggs = children and children:FindFirstChild("Eggs")
+    local content = eggs and eggs:FindFirstChild("Content")
+    local rows = content and content:FindFirstChild("EggRows")
+    if not rows then return nil end
+    local result = {}
+    for _, row in ipairs(rows:GetChildren()) do
+        local label = row:FindFirstChild("TypeName")
+        local slot = row:FindFirstChild("EggSlot")
+        local count = slot and slot:FindFirstChild("Count")
+        if label and label:IsA("TextLabel") and label.Text ~= "" then
+            table.insert(result, { name = label.Text, count = count and count:IsA("TextLabel") and count.Text or "?" })
+        end
+    end
+    table.sort(result, function(a, b) return a.name < b.name end)
+    return result
+end
+
+local nextInventoryOpen = 0
+local function openInventoryIfNeeded()
+    if os.clock() < nextInventoryOpen then return end
+    local screen = guiParent:FindFirstChild("ScreenGui")
+    local menus = screen and screen:FindFirstChild("Menus")
+    local tabs = menus and menus:FindFirstChild("ChildTabs")
+    local tab = tabs and tabs:FindFirstChild("Eggs Tab")
+    if not tab or tab.AbsoluteSize.X <= 0 or type(mousemoveabs) ~= "function"
+        or type(mouse1click) ~= "function" then return end
+    nextInventoryOpen = os.clock() + 10
+    local center = tab.AbsolutePosition + tab.AbsoluteSize / 2 + game:GetService("GuiService"):GetGuiInset()
+    mousemoveabs(center.X, center.Y)
+    task.wait(.08)
+    mouse1click()
+end
+
+local function fieldFor(position)
+    if typeof(position) ~= "Vector3" then return nil end
+    local zones = workspace:FindFirstChild("FlowerZones")
+    if not zones then return nil end
+    for _, zone in ipairs(zones:GetChildren()) do
+        local part = zone:IsA("BasePart") and zone or zone:FindFirstChildWhichIsA("BasePart")
+        if part then
+            local localPos = part.CFrame:PointToObjectSpace(position)
+            if math.abs(localPos.X) <= part.Size.X / 2 and math.abs(localPos.Z) <= part.Size.Z / 2 then
+                return zone.Name
+            end
+        end
+    end
+end
+
+local function planterRows()
+    local planterModule = module("LocalPlanters")
+    local getups = debug and debug.getupvalues
+    local getup = debug and debug.getupvalue
+    if type(planterModule) ~= "table" or (type(getups) ~= "function" and type(getup) ~= "function") then return nil end
+    local found, seen = {}, {}
+    local function inspect(value)
+        if type(value) ~= "table" then return end
+        for _, record in pairs(value) do
+            if type(record) == "table" and record.ActorID ~= nil and record.IsMine == true and record.Active == true then
+                local id = tostring(record.ActorID)
+                if not seen[id] then seen[id] = true table.insert(found, record) end
+            end
+        end
+    end
+    for _, method in ipairs({ "UnloadPlanter", "CheckForNearbyHarvestablePlanters", "LoadPlanter" }) do
+        local fn = planterModule[method]
+        if type(fn) == "function" then
+            if type(getups) == "function" then
+                local ok, values = pcall(getups, fn)
+                if ok and type(values) == "table" then
+                    for _, value in pairs(values) do inspect(value) end
+                end
+            elseif type(getup) == "function" then
+                for index = 1, 16 do
+                    local ok, a, b = pcall(getup, fn, index)
+                    if ok then inspect(type(b) == "table" and b or a) end
+                end
+            end
+        end
+    end
+    local result = {}
+    for _, record in ipairs(found) do
+        local location = record.Field or record.Pos
+        local field = typeof(location) == "string" and location or nil
+        if typeof(location) == "Instance" then
+            local position
+            if location:IsA("BasePart") then position = location.Position
+            elseif location:IsA("Model") then position = location:GetPivot().Position end
+            field = field or fieldFor(position)
+        elseif typeof(location) == "Vector3" then field = field or fieldFor(location) end
+        local growth = tonumber(record.GrowthPercent)
+        if growth and growth <= 1 then growth *= 100 end
+        table.insert(result, string.format("%s  •  %s  •  %s", tostring(record.Type or "Planter"),
+            field or "Field unknown", growth and string.format("%.1f%% grown", growth) or "Growth unavailable"))
+    end
+    table.sort(result)
+    return result
+end
+
+local function questRows(data)
+    local active = data and data.Quests and data.Quests.Active
+    if type(active) ~= "table" then return nil end
+    local quests = module("Quests")
+    local result = {}
+    for _, record in ipairs(active) do
+        if type(record) == "table" and type(record.Name) == "string" then
+            local definition
+            if quests and type(quests.Get) == "function" then
+                local ok, value = pcall(quests.Get, quests, record.Name)
+                if ok then definition = value end
+            end
+            if not definition or not definition.Hidden then
+                local name = definition and definition.DisplayName or record.Name
+                if type(name) == "function" then
+                    local ok, value = pcall(name, data)
+                    name = ok and value or record.Name
+                end
+                local giver = definition and (definition.NPC or definition.Pool)
+                table.insert(result, tostring(giver or "Quest") .. "  •  " .. tostring(name))
+            end
+        end
+    end
+    table.sort(result)
+    return result
+end
+
+local nectarIds = {
+    [8137317537] = "Motivating", [8137318809] = "Refreshing", [8137320184] = "Satisfying",
+    [8137321630] = "Invigorating", [8137322789] = "Comforting"
+}
+local function nectarRows()
+    local screen = guiParent:FindFirstChild("ScreenGui")
+    if not screen then return nil end
+    local found = {}
+    for _, descendant in ipairs(screen:GetDescendants()) do
+        if descendant:IsA("ImageLabel") or descendant:IsA("ImageButton") then
+            local id = tonumber(descendant.Image:match("(%d+)$"))
+            local name = nectarIds[id]
+            if name then
+                local timer
+                local parent = descendant.Parent
+                if parent then
+                    for _, label in ipairs(parent:GetDescendants()) do
+                        if label:IsA("TextLabel") and label.Text:match("%d+:%d+") then timer = label.Text break end
+                    end
+                end
+                found[name] = name .. " Nectar" .. (timer and "  •  " .. timer or "  •  Active")
+            end
+        end
+    end
+    local result = {}
+    for _, name in ipairs({ "Comforting", "Invigorating", "Motivating", "Refreshing", "Satisfying" }) do
+        table.insert(result, found[name] or (name .. " Nectar  •  Not shown"))
+    end
+    return result
+end
+
+local function tableRows(t)
+    if type(t) ~= "table" then return nil end
+    local result = {}
+    for _, key in ipairs(sortedKeys(t)) do
+        local item = t[key]
+        if type(item) == "table" then
+            local name = item.Name or item.Type or item.Beequip or item.Item or key
+            table.insert(result, tostring(name) .. "  •  " .. pretty(item))
+        else table.insert(result, tostring(key) .. "  •  " .. tostring(item)) end
+    end
+    return result
+end
+
+local function visibleUiRows(pattern)
+    local screen = guiParent:FindFirstChild("ScreenGui")
+    if not screen then return nil end
+    local result, seen = {}, {}
+    for _, candidate in ipairs(screen:GetDescendants()) do
+        if candidate:IsA("GuiObject") and candidate.Visible and candidate.Name:lower():find(pattern) then
+            for _, label in ipairs(candidate:GetDescendants()) do
+                if (label:IsA("TextLabel") or label:IsA("TextButton")) and label.Visible then
+                    local value = label.Text:gsub("<.->", "")
+                    if value ~= "" and #value < 130 and not seen[value] then
+                        seen[value] = true
+                        table.insert(result, value)
+                    end
+                end
+            end
+        end
+    end
+    return #result > 0 and result or nil
+end
+
+local function make(class, props, parent)
+    local object = Instance.new(class)
+    for key, value in pairs(props) do object[key] = value end
+    object.Parent = parent
+    return object
+end
+local colors = { bg = Color3.fromRGB(15, 19, 34), panel = Color3.fromRGB(25, 32, 51),
+    card = Color3.fromRGB(34, 43, 66), text = Color3.fromRGB(236, 241, 250),
+    muted = Color3.fromRGB(165, 178, 200), accent = Color3.fromRGB(143, 111, 244) }
+local gui = make("ScreenGui", { Name = "PlayerData", ResetOnSpawn = false, IgnoreGuiInset = false,
+    ZIndexBehavior = Enum.ZIndexBehavior.Sibling }, guiParent)
+local root = make("Frame", { Size = UDim2.fromOffset(820, 590), AnchorPoint = Vector2.new(.5, .5),
+    Position = UDim2.fromScale(.5, .5), BackgroundColor3 = colors.bg, BorderSizePixel = 0 }, gui)
+make("UICorner", { CornerRadius = UDim.new(0, 14) }, root)
+local scale = make("UIScale", {}, root)
+local function fit()
+    local size = gui.AbsoluteSize
+    scale.Scale = math.clamp(math.min((size.X - 24) / 820, (size.Y - 24) / 590), .1, 1)
+end
+gui:GetPropertyChangedSignal("AbsoluteSize"):Connect(fit)
+fit()
+make("TextLabel", { Size = UDim2.new(1, -120, 0, 48), Position = UDim2.fromOffset(20, 8),
+    BackgroundTransparency = 1, Text = "PlayerData", Font = Enum.Font.GothamBold, TextSize = 25,
+    TextColor3 = colors.text, TextXAlignment = Enum.TextXAlignment.Left }, root)
+local close = make("TextButton", { Size = UDim2.fromOffset(78, 32), Position = UDim2.new(1, -94, 0, 16),
+    BackgroundColor3 = colors.card, Text = "Hide", Font = Enum.Font.Gotham, TextSize = 15,
+    TextColor3 = colors.text }, root)
+make("UICorner", { CornerRadius = UDim.new(0, 7) }, close)
+close.MouseButton1Click:Connect(function() root.Visible = false end)
+UserInputService.InputBegan:Connect(function(input, processed)
+    if not processed and input.KeyCode == Enum.KeyCode.RightShift then root.Visible = not root.Visible end
+end)
+local tabs = make("Frame", { Size = UDim2.new(1, -32, 0, 38), Position = UDim2.fromOffset(16, 64),
+    BackgroundTransparency = 1 }, root)
+make("UIListLayout", { FillDirection = Enum.FillDirection.Horizontal, Padding = UDim.new(0, 8) }, tabs)
+local body = make("ScrollingFrame", { Size = UDim2.new(1, -32, 1, -122), Position = UDim2.fromOffset(16, 110),
+    BackgroundTransparency = 1, BorderSizePixel = 0, ScrollBarThickness = 5,
+    CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y }, root)
+make("UIListLayout", { Padding = UDim.new(0, 10), SortOrder = Enum.SortOrder.LayoutOrder }, body)
+local pages = { "Home", "Hive", "Beequip Case", "Beequip Storage" }
+local buttons = {}
+local selected = "Home"
+for _, name in ipairs(pages) do
+    local button = make("TextButton", { Size = UDim2.new(.25, -6, 1, 0), BackgroundColor3 = colors.panel,
+        Text = name, Font = Enum.Font.GothamMedium, TextSize = 14, TextColor3 = colors.text }, tabs)
+    make("UICorner", { CornerRadius = UDim.new(0, 8) }, button)
+    button.MouseButton1Click:Connect(function() selected = name body.CanvasPosition = Vector2.zero end)
+    buttons[name] = button
+end
+
+local function section(title, lines)
+    local card = make("Frame", { Size = UDim2.new(1, -8, 0, 36 + 23 * math.max(1, #lines)),
+        BackgroundColor3 = colors.panel, BorderSizePixel = 0 }, body)
+    make("UICorner", { CornerRadius = UDim.new(0, 9) }, card)
+    make("TextLabel", { Size = UDim2.new(1, -20, 0, 25), Position = UDim2.fromOffset(10, 6),
+        BackgroundTransparency = 1, Text = title, Font = Enum.Font.GothamBold, TextSize = 16,
+        TextColor3 = colors.text, TextXAlignment = Enum.TextXAlignment.Left }, card)
+    for index, line in ipairs(#lines > 0 and lines or { "None" }) do
+        make("TextLabel", { Size = UDim2.new(1, -20, 0, 21), Position = UDim2.fromOffset(10, 30 + (index - 1) * 23),
+            BackgroundTransparency = 1, Text = tostring(line), Font = Enum.Font.Gotham,
+            TextSize = 13, TextColor3 = colors.muted, TextXAlignment = Enum.TextXAlignment.Left,
+            TextTruncate = Enum.TextTruncate.AtEnd }, card)
+    end
+end
+local function available(rows, message)
+    return rows or { message or "Unavailable from this client" }
+end
+local function refresh()
+    if not root.Visible then return end
+    for _, child in ipairs(body:GetChildren()) do if child:IsA("Frame") then child:Destroy() end end
+    for name, button in pairs(buttons) do button.BackgroundColor3 = name == selected and colors.accent or colors.panel end
+    local data = stats()
+    if selected == "Home" then
+        section("Nectars", available(nectarRows()))
+        section("Dapper Bear Shop Beequips", available(tableRows(data and firstTable(data,
+            { "DapperBearShop", "DapperShop", "BeequipShop" })) or visibleUiRows("dapper"),
+            "Shop stock unavailable; open Dapper Bear's shop in game"))
+        section("Active Quests", available(questRows(data)))
+        section("Active Planters", available(planterRows(), "Planter data unavailable (debug upvalues required)"))
+        local inventory = inventoryRows()
+        if not inventory then openInventoryIfNeeded() end
+        local lines
+        if inventory then
+            lines = {}
+            for _, item in ipairs(inventory) do table.insert(lines, item.name .. "  •  " .. item.count) end
+        end
+        section("Inventory", available(lines, "Open the inventory Eggs tab in game to populate item rows"))
+    elseif selected == "Hive" then
+        local lines = {}
+        local honeycomb = data and data.Honeycomb
+        if type(honeycomb) == "table" then
+            for _, x in ipairs(sortedKeys(honeycomb)) do
+                local column = honeycomb[x]
+                for _, y in ipairs(sortedKeys(column)) do
+                    local bee = column[y]
+                    if type(bee) == "table" and bee.Type then
+                        table.insert(lines, string.format("%s:%s  •  %s  •  Level %s  •  %s", tostring(x), tostring(y),
+                            tostring(bee.Type), tostring(bee.Lvl or "?"), pretty(bee.Equips)))
+                    end
+                end
+            end
+        end
+        section("Hive Bees", available(honeycomb and lines or nil))
+    else
+        local candidates = selected == "Beequip Case"
+            and { "BeequipCase", "BeequipInventory", "Beequips", "BeeQuips" }
+            or { "BeequipStorage", "BeequipBank", "BeequipStored", "StoredBeequips" }
+        section(selected, available(tableRows(data and firstTable(data, candidates))
+            or visibleUiRows(selected == "Beequip Case" and "beequipcase" or "beequipstorage"),
+            "Beequip data unavailable in ClientStatCache"))
+    end
+end
+task.spawn(function()
+    while gui.Parent do
+        local ok, err = pcall(refresh)
+        if not ok then warn("PlayerData refresh failed: " .. tostring(err)) end
+        task.wait(3)
+    end
+end)
