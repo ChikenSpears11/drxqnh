@@ -511,6 +511,11 @@ local function traceEvent(key, message, interval)
         return
     end
     startupState.lastTraceAt[key] = now
+    if not isMain() then
+        for traceKey, traceAt in pairs(startupState.lastTraceAt) do
+            if now - traceAt > 300 then startupState.lastTraceAt[traceKey] = nil end
+        end
+    end
 end
 
 local function encounterActive()
@@ -653,7 +658,8 @@ function startupState.readStingers(openTab)
         local tabs = menus:FindFirstChild("ChildTabs")
         local tab = tabs and tabs:FindFirstChild("Eggs Tab")
         if openTab and tab and tab.AbsoluteSize.X > 0 and type(mousemoveabs) == "function"
-            and type(mouse1click) == "function" and os.clock() >= (startupState.nextInventoryClick or 0) then
+            and type(mouse1click) == "function" and type(mouse1release) == "function"
+            and os.clock() >= (startupState.nextInventoryClick or 0) then
             startupState.nextInventoryClick = os.clock() + 1.5
             local center = tab.AbsolutePosition + tab.AbsoluteSize / 2 + game:GetService("GuiService"):GetGuiInset()
             mousemoveabs(center.X, center.Y)
@@ -1848,6 +1854,12 @@ local function pruneSessionMaps()
     for id, at in pairs(startupState.recentHopJobs) do
         if type(at) ~= "number" or wallNow - at >= 600 then
             startupState.recentHopJobs[id] = nil
+        end
+    end
+    if #startupState.serverCache.ids > 200 then
+        for index = #startupState.serverCache.ids, 201, -1 do
+            startupState.serverCache.details[startupState.serverCache.ids[index]] = nil
+            table.remove(startupState.serverCache.ids, index)
         end
     end
     for index = #startupState.leaseStats.searchTimes, 1, -1 do
@@ -3348,7 +3360,7 @@ connect(RunService.Heartbeat, function()
         if startupState.serverHopInProgress then
             return
         end
-        if os.clock() - (startupState.lastRenderOffAt or 0) >= 5 then
+        if not isMain() and os.clock() - (startupState.lastRenderOffAt or 0) >= 5 then
             startupState.lastRenderOffAt = os.clock()
             pcall(function() RunService:Set3dRenderingEnabled(false) end)
         end
@@ -3437,6 +3449,11 @@ connect(RunService.Heartbeat, function()
     end
 end)
 
+if not isMain() then
+    startupState.uiReady = true
+    startupStage("searcher running without dashboard UI")
+    return
+end
 startupStage("search loop connected; creating UI")
 local uiRoot = nil
 _G.ViciousCleanup = function()
@@ -3741,7 +3758,7 @@ make("TextLabel", {
 }, summary)
 make("TextLabel", {
     Size = UDim2.new(0.5, -16, 0, 18), Position = UDim2.new(0.5, 2, 0, 32),
-    BackgroundTransparency = 1, Text = "Stingers / Hour", FontFace = uiTheme.font,
+    BackgroundTransparency = 1, Text = "Kills / Hour", FontFace = uiTheme.font,
     TextSize = uiTheme.bodyTextSize, TextColor3 = uiTheme.body, TextXAlignment = Enum.TextXAlignment.Left
 }, summary)
 local killsLabel = make("TextLabel", {
@@ -3815,7 +3832,7 @@ startupState.updateUi = function()
     if not alive or not gui.Parent then return end
     killsLabel.Text = isMain() and tostring(startupState.sessionKills) or "—"
     stingerLabel.Text = isMain()
-        and tostring(stingersPerHour(startupState.sessionStats.stingersGained)) or "—"
+        and tostring(stingersPerHour(startupState.sessionStats.killsTotal)) or "—"
     statsDetailLabel.Text = isMain()
         and ("Called to: " .. tostring(startupState.sessionStats.arrivalsTotal)
             .. "    Stingers gained: " .. tostring(startupState.sessionStats.stingersGained)
