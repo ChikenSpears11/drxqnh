@@ -3707,7 +3707,7 @@ local function section(name, order, contentHeight, expanded)
     end)
     return content, resize
 end
-local configContent = section("Configuration", 1, 144, true)
+local configContent = section("Home", 1, 144, true)
 local subtitle = make("TextLabel", {
     Size = UDim2.new(1, -16, 0, 18), Position = UDim2.fromOffset(8, 5),
     BackgroundTransparency = 1, Text = player.Name,
@@ -3868,13 +3868,13 @@ local statusLabel = make("TextLabel", {Size=UDim2.new(1,-16,0,42),Position=UDim2
 local function selectPage(page)
     for _, child in ipairs(statsScroll:GetChildren()) do
         if child:IsA("Frame") then
-            child.Visible = page == "Configuration" and child.Name == "Configuration"
+            child.Visible = page == "Home" and child.Name == "Home"
                 or page == "Searcher alts" and (child.Name == "Searcher alts" or child.Name == "Search Summary")
                 or page == "Vicious tracker" and (child.Name == "Statistics" or child.Name == "Killed by Level" or child.Name == "Called / Teleported by Level")
         end
     end
 end
-for i,name in ipairs({"Configuration","Searcher alts","Vicious tracker"}) do
+for i,name in ipairs({"Home","Searcher alts","Vicious tracker"}) do
     local button = make("TextButton",{Size=UDim2.new(1/3,-4,1,0),Position=UDim2.new((i-1)/3,0,0,0),Text=name,BackgroundColor3=uiTheme.purple,TextColor3=uiTheme.text,FontFace=uiTheme.bold,TextSize=14,BorderSizePixel=0},tabsBar)
     make("UICorner",{CornerRadius=uiTheme.radius},button)
     connect(button.MouseButton1Click,function()selectPage(name)end)
