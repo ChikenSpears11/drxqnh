@@ -511,7 +511,7 @@ local function traceEvent(key, message, interval)
         return
     end
     startupState.lastTraceAt[key] = now
-    if not isMain() then
+    if preloadIsSearcher then
         for traceKey, traceAt in pairs(startupState.lastTraceAt) do
             if now - traceAt > 300 then startupState.lastTraceAt[traceKey] = nil end
         end
@@ -600,13 +600,19 @@ local function findThorn()
     return nil
 end
 
+startupState.resolvedBees = setmetatable({}, { __mode = "k" })
 local function findViciousBee()
     local monsters = workspace:FindFirstChild("Monsters")
     if not monsters then
         return nil
     end
     for _, child in ipairs(monsters:GetChildren()) do
-        if string.find(string.lower(child.Name), "vicious bee", 1, true) then
+        local humanoid = child:FindFirstChildOfClass("Humanoid")
+        local health = child:FindFirstChild("Health", true)
+        local dead = (humanoid and humanoid.Health <= 0)
+            or (health and (health:IsA("NumberValue") or health:IsA("IntValue")) and health.Value <= 0)
+        if not startupState.resolvedBees[child] and not dead
+            and string.find(string.lower(child.Name), "vicious bee", 1, true) then
             local root = child:FindFirstChild("HumanoidRootPart")
             if root and root:IsA("BasePart") then
                 return root.Position, child
@@ -2822,6 +2828,9 @@ tryJoin = function(data)
         setStatus("Skipping " .. tostring(call.who or "alt") .. ": server has no open slot confirmed.")
         return
     end
+    if call.job == game.JobId and startupState.leftEmptyServer == game.JobId then
+        return
+    end
     if call.job == game.JobId then
         if call.test then
             startupState.phase = "idle"
@@ -2972,6 +2981,7 @@ connect(RunService.Heartbeat, function()
         end
         local localPos, localBee = findViciousBee()
         if localPos then
+            startupState.activeBee = localBee
             startupState.huntSawBee = true
             startupState.lastBeeSeenAt = os.clock()
             recordBeeIdentity(localBee)
@@ -3065,6 +3075,11 @@ connect(RunService.Heartbeat, function()
         end
         if finishHunt and not startupState.encounterResolved then
             startupState.encounterResolved = true
+            if startupState.activeBee then
+                startupState.resolvedBees[startupState.activeBee] = true
+                startupState.activeBee = nil
+            end
+            startupState.leftEmptyServer = game.JobId
             local reward = 0
             if confirmedKill and startupState.inventoryBaseline and startupState.inventoryLatest then
                 reward = math.max(0, startupState.inventoryLatest - startupState.inventoryBaseline)
@@ -3103,6 +3118,12 @@ connect(RunService.Heartbeat, function()
             setStatus(confirmedKill and ("Vicious Bee defeat confirmed. Session kills: " .. tostring(startupState.sessionKills)
                 .. ". Checking queued alt calls.") or "Encounter ended without a confirmed defeat. Checking queued alt calls.")
             startupState.huntSawBee = false
+            startupState.defeatAlertAt = nil
+            startupState.completionStartedAt = 0
+            startupState.teleportPurpose = nil
+            startupState.teleportStartedAt = nil
+            startupState.serverHopInProgress = false
+            startupState.joinedJob = nil
             return
         end
         if not startupState.mainPollBusy and os.clock() - startupState.lastPoll >= startupState.MAIN_POLL_INTERVAL
