@@ -3857,7 +3857,7 @@ startupState.updateUi = function()
     statsDetailLabel.Text = isMain()
         and ("Called to: " .. tostring(startupState.sessionStats.arrivalsTotal)
             .. "    Stingers gained: " .. tostring(startupState.sessionStats.stingersGained)
-            .. "\nIf every call was killed: " .. tostring(stingersPerHour(expectedArrivalStingers())) .. "/hr")
+            .. "\nStingers / Hour: " .. tostring(stingersPerHour(startupState.sessionStats.stingersGained)))
         or "Searcher active"
     if isMain() and startupState.thornGoal and startupState.phase ~= "idle"
         and startupState.phase ~= "completion" then
