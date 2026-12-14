@@ -663,14 +663,13 @@ function startupState.readStingers(openTab)
     if not visible then
         local tabs = menus:FindFirstChild("ChildTabs")
         local tab = tabs and tabs:FindFirstChild("Eggs Tab")
-        if openTab and tab and tab.AbsoluteSize.X > 0 and type(mousemoveabs) == "function"
-            and type(mouse1click) == "function" and type(mouse1release) == "function"
+        if openTab and tab and tab.AbsoluteSize.X > 0
             and os.clock() >= (startupState.nextInventoryClick or 0) then
             startupState.nextInventoryClick = os.clock() + 1.5
             local center = tab.AbsolutePosition + tab.AbsoluteSize / 2 + game:GetService("GuiService"):GetGuiInset()
-            mousemoveabs(center.X, center.Y)
-            task.wait(0.08)
-            mouse1click()
+            local input = game:GetService("VirtualInputManager")
+            input:SendMouseButtonEvent(center.X, center.Y, 0, true, game, 0)
+            input:SendMouseButtonEvent(center.X, center.Y, 0, false, game, 0)
         end
         return
     end
