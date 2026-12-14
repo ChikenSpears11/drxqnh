@@ -1,4 +1,3 @@
-Compiled 3 KLOC into 154 KB bytecode (read 0.00s, parse 0.00s, compile 0.01s)
 local function startupTraceback(err)
     local ok, trace = pcall(function() return debug.traceback(tostring(err), 2) end)
     return ok and trace or tostring(err)
@@ -1632,6 +1631,11 @@ local function writePresence(destinationJob)
         place = game.PlaceId,
         players = #Players:GetPlayers(),
         main = isMain(),
+        status = startupState.statusText,
+        foundAt = startupState.leaseStats and startupState.leaseStats.lastFoundAt or startupState.lastFoundWall,
+        nextHopAt = os.time() + math.max(0, math.ceil(startupState.ALT_MIN_STAY_SECONDS + (player.UserId % 6) * 2 - (os.clock() - (startupState.arrivalClock or os.clock())))),
+        holding = startupState.phase == "seen",
+        stats = startupState.leaseStats,
         at = os.time()
     })
     local result = httpCall("POST", UPSTASH_REST_URL, HttpService:JSONEncode({"HSET", key, string.lower(player.Name), payload}))
@@ -1873,6 +1877,9 @@ local function pruneSessionMaps()
         if not at or wallNow - at > 60 or at > wallNow + 5 then
             table.remove(startupState.leaseStats.searchTimes, index)
         end
+    end
+    for i = #startupState.leaseStats.hopTimes, 1, -1 do
+        if os.time() - startupState.leaseStats.hopTimes[i] > 60 then table.remove(startupState.leaseStats.hopTimes, i) end
     end
     local liveIds = {}
     for _, id in ipairs(startupState.serverCache.ids) do liveIds[id] = true end
@@ -2160,7 +2167,7 @@ end
 startupState.leaseStats = { checked = 0, conflicts = 0, duplicateArrivals = 0,
     teleportFailures = 0, robloxRequests = 0, upstashRequests = 0,
     teleportSeconds = 0, teleportCount = 0, arrivalToHopSeconds = 0, departures = 0,
-    uniqueShared = 0, searchTimes = {} }
+    uniqueShared = 0, searchTimes = {}, hopTimes = {}, findSeconds = 0, foundCount = 0, lastFoundAt = 0 }
 local statsOk, statsRaw = startupProtected("hop statistics setting", function()
     return TeleportService:GetTeleportSetting("VichopHopStats")
 end)
@@ -2204,6 +2211,7 @@ local function establishCurrentLease()
             startupState.currentLeaseOwner = owner
             startupState.currentLeaseReady = true
             startupState.leaseStats.teleportCount += 1
+            table.insert(startupState.leaseStats.hopTimes, os.time())
             startupState.leaseStats.teleportSeconds += math.max(0, os.time() - tonumber(startupState.incomingReservation.startedAt))
             saveHopStats()
         else
@@ -3417,6 +3425,13 @@ connect(RunService.Heartbeat, function()
             return
         end
         local zone = fieldOf(pos)
+        if not startupState.lastFoundWall then
+            startupState.lastFoundWall = os.time()
+            startupState.leaseStats.lastFoundAt = startupState.lastFoundWall
+            startupState.leaseStats.foundCount += 1
+            startupState.leaseStats.findSeconds += math.max(0, os.clock() - startupState.arrivalClock)
+            saveHopStats()
+        end
         startupState.fieldName = zone and zone.Name or "Unknown"
         startupState.phase = "seen"
         if #Players:GetPlayers() >= startupState.SERVER_CAPACITY then
@@ -3498,6 +3513,11 @@ _G.ViciousCleanup = function()
     if uiRoot then pcall(function() uiRoot:Destroy() end) end
 end
 
+if not isMain() then
+    startupState.uiReady = true
+    startupStage("searcher running without dashboard UI")
+    return
+end
 local UserInputService = game:GetService("UserInputService")
 local function make(className, properties, parent)
     local object = Instance.new(className)
@@ -3595,9 +3615,10 @@ connect(UserInputService.InputEnded, function(input)
     end
 end)
 
+local tabsBar = make("Frame", {Size = UDim2.new(1,-16,0,34), Position = UDim2.fromOffset(8,56), BackgroundTransparency = 1}, panel)
 local statsScroll = make("ScrollingFrame", {
-    Name = "Content", Size = UDim2.new(1, -16, 1, -66),
-    Position = UDim2.fromOffset(8, 58), BackgroundTransparency = 1,
+    Name = "Content", Size = UDim2.new(1, -16, 1, -104),
+    Position = UDim2.fromOffset(8, 96), BackgroundTransparency = 1,
     BorderSizePixel = 0, ScrollBarThickness = 4,
     ScrollBarImageColor3 = uiTheme.purple, CanvasSize = UDim2.fromOffset(0, 0)
 }, panel)
@@ -3686,7 +3707,7 @@ local function section(name, order, contentHeight, expanded)
     end)
     return content, resize
 end
-local configContent = section("Configuration", 1, 96, true)
+local configContent = section("Configuration", 1, 144, true)
 local subtitle = make("TextLabel", {
     Size = UDim2.new(1, -16, 0, 18), Position = UDim2.fromOffset(8, 5),
     BackgroundTransparency = 1, Text = player.Name,
@@ -3784,7 +3805,7 @@ make("TextLabel", {
 }, summary)
 make("TextLabel", {
     Size = UDim2.new(0.25, -12, 0, 18), Position = UDim2.new(0.5, 2, 0, 32),
-    BackgroundTransparency = 1, Text = "Calls", FontFace = uiTheme.font,
+    BackgroundTransparency = 1, Text = "Calls:", FontFace = uiTheme.font,
     TextSize = uiTheme.bodyTextSize, TextColor3 = uiTheme.body, TextXAlignment = Enum.TextXAlignment.Left
 }, summary)
 make("TextLabel", {
@@ -3841,14 +3862,32 @@ local arrivalsStatsLabel = make("TextLabel", {
     TextSize = uiTheme.bodyTextSize, TextColor3 = uiTheme.body,
     TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Top
 }, arrivalsContent)
-local debugContent = section("Debug Log", 6, 122, true)
-local statusLabel = make("TextLabel", {
-    Size = UDim2.new(1, -20, 1, -16), Position = UDim2.fromOffset(10, 8),
-    BackgroundTransparency = 1, FontFace = uiTheme.font,
-    TextColor3 = uiTheme.body, TextSize = uiTheme.bodyTextSize,
-    TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Top,
-    TextWrapped = true, TextTruncate = Enum.TextTruncate.AtEnd
-}, debugContent)
+local rosterContent, setRosterHeight = section("Searcher alts", 7, 100, true)
+local rosterLabel = make("TextLabel", {Size=UDim2.new(1,-20,1,-12),Position=UDim2.fromOffset(10,6),BackgroundTransparency=1,FontFace=uiTheme.font,TextSize=14,TextColor3=uiTheme.text,TextWrapped=true,TextXAlignment=Enum.TextXAlignment.Left,TextYAlignment=Enum.TextYAlignment.Top},rosterContent)
+local statusLabel = make("TextLabel", {Size=UDim2.new(1,-16,0,42),Position=UDim2.fromOffset(8,96),BackgroundTransparency=1,FontFace=uiTheme.font,TextSize=14,TextColor3=uiTheme.body,TextWrapped=true,TextXAlignment=Enum.TextXAlignment.Left},configContent)
+local function selectPage(page)
+    for _, child in ipairs(statsScroll:GetChildren()) do
+        if child:IsA("Frame") then
+            child.Visible = page == "Configuration" and child.Name == "Configuration"
+                or page == "Searcher alts" and (child.Name == "Searcher alts" or child.Name == "Search Summary")
+                or page == "Vicious tracker" and (child.Name == "Statistics" or child.Name == "Killed by Level" or child.Name == "Called / Teleported by Level")
+        end
+    end
+end
+for i,name in ipairs({"Configuration","Searcher alts","Vicious tracker"}) do
+    local button = make("TextButton",{Size=UDim2.new(1/3,-4,1,0),Position=UDim2.new((i-1)/3,0,0,0),Text=name,BackgroundColor3=uiTheme.purple,TextColor3=uiTheme.text,FontFace=uiTheme.bold,TextSize=14,BorderSizePixel=0},tabsBar)
+    make("UICorner",{CornerRadius=uiTheme.radius},button)
+    connect(button.MouseButton1Click,function()selectPage(name)end)
+end
+selectPage("Vicious tracker")
+startupState.altRoster = {}
+task.spawn(function()
+    while alive do
+        local ok, roster = pcall(readPresenceRoster)
+        if ok and roster then startupState.altRoster = roster end
+        task.wait(3)
+    end
+end)
 local function breakdown(map)
     local keys = {}
     for key, count in pairs(map) do
@@ -3905,20 +3944,32 @@ startupState.updateUi = function()
     local killedLines = breakdown(startupState.sessionStats.kills)
     local arrivalLines = breakdown(startupState.sessionStats.arrivals)
     local now = os.time()
+    local names, rows = {}, {}
+    local checked, failed, repeats, searches, duration, departures = 0,0,0,0,0,0
+    for name, entry in pairs(startupState.altRoster) do
+        if not entry.main and now - entry.at <= 45 then table.insert(names,name) end
+    end
+    table.sort(names)
+    for _,name in ipairs(names) do
+        local entry = startupState.altRoster[name]
+        local stats = entry.stats or {}
+        failed += tonumber(stats.teleportFailures) or 0
+        repeats += tonumber(stats.duplicateArrivals) or 0
+        duration += tonumber(stats.findSeconds) or 0
+        departures += tonumber(stats.foundCount) or 0
+        for _,at in ipairs(stats.hopTimes or {}) do if now-at <= 60 then searches += 1 end end
+        local age = entry.foundAt and entry.foundAt > 0 and math.max(0,now-entry.foundAt)
+        local found = age and string.format("%dm %02ds ago",math.floor(age/60),age%60) or "none recorded"
+        local hop = entry.holding and "holding for main" or string.format("eligible in %ds",math.max(0,(entry.nextHopAt or now)-now))
+        table.insert(rows,entry.name .. " | " .. tostring(entry.status or "Starting") .. "\nFound: " .. found .. " | Hop: " .. hop)
+    end
+    rosterLabel.Text = #rows > 0 and table.concat(rows,"\n\n") or "Waiting for searcher telemetry. Restart alts to load telemetry support."
+    setRosterHeight(math.max(90,#rows*90))
+    hopStatsLabel.Text = string.format("Searchers: %d   Hops / minute: %d\nAverage Vicious find time: %.1fs\nFailed hops: %d   Repeat joins: %d",#names,searches,departures>0 and duration/departures or 0,failed,repeats)
     local perMinute = 0
     for _, at in ipairs(startupState.leaseStats.searchTimes) do
         if now - tonumber(at) <= 60 then perMinute += 1 end
     end
-    hopStatsLabel.Text = string.format(
-        "Servers checked this minute: %d   Unique servers: %d\n"
-        .. "Average hop: %.1fs   Time before hop: %.1fs\n"
-        .. "Repeat joins: %d   Alt conflicts: %d\n"
-        .. "Server checks: %d   Relay requests: %d   Failed hops: %d",
-        perMinute, tonumber(startupState.leaseStats.uniqueShared) or 0,
-        startupState.leaseStats.teleportCount > 0 and startupState.leaseStats.teleportSeconds / startupState.leaseStats.teleportCount or 0,
-        startupState.leaseStats.departures > 0 and startupState.leaseStats.arrivalToHopSeconds / startupState.leaseStats.departures or 0,
-        startupState.leaseStats.duplicateArrivals, startupState.leaseStats.conflicts, startupState.leaseStats.robloxRequests,
-        startupState.leaseStats.upstashRequests, startupState.leaseStats.teleportFailures)
     killsStatsLabel.Text = table.concat(killedLines, "\n")
     arrivalsStatsLabel.Text = table.concat(arrivalLines, "\n")
     local killedHeight = 22 * #killedLines + 14
@@ -3932,11 +3983,8 @@ startupState.updateUi = function()
 end
 startupState.updateUi()
 startupState.uiReady = true
-task.spawn(function()
-    while alive and gui.Parent do
-        task.wait(1)
-        if alive and gui.Parent then startupState.updateUi() end
-    end
+connect(RunService.RenderStepped, function()
+    if alive and gui.Parent then startupState.updateUi() end
 end)
 startupStage("UI ready; initialization complete")
 connect(UserInputService.InputBegan, function(input, processed)
