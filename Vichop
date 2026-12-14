@@ -1,3 +1,4 @@
+Compiled 3 KLOC into 154 KB bytecode (read 0.00s, parse 0.00s, compile 0.01s)
 local function startupTraceback(err)
     local ok, trace = pcall(function() return debug.traceback(tostring(err), 2) end)
     return ok and trace or tostring(err)
@@ -3762,7 +3763,7 @@ connect(testButton.MouseButton1Click, function()
 end)
 
 local summary = make("Frame", {
-    Name = "Statistics", LayoutOrder = 2, Size = UDim2.new(1, -8, 0, 164),
+    Name = "Statistics", LayoutOrder = 2, Size = UDim2.new(1, -8, 0, 194),
     BackgroundColor3 = uiTheme.section, BorderSizePixel = 0
 }, statsScroll)
 make("UICorner", { CornerRadius = uiTheme.radius }, summary)
@@ -3772,29 +3773,49 @@ make("TextLabel", {
     TextSize = uiTheme.sectionTextSize, TextColor3 = uiTheme.text, TextXAlignment = Enum.TextXAlignment.Left
 }, summary)
 make("TextLabel", {
-    Size = UDim2.new(0.5, -16, 0, 18), Position = UDim2.fromOffset(10, 32),
+    Size = UDim2.new(0.25, -12, 0, 18), Position = UDim2.fromOffset(10, 32),
     BackgroundTransparency = 1, Text = "Kills", FontFace = uiTheme.font,
     TextSize = uiTheme.bodyTextSize, TextColor3 = uiTheme.body, TextXAlignment = Enum.TextXAlignment.Left
 }, summary)
 make("TextLabel", {
-    Size = UDim2.new(0.5, -16, 0, 18), Position = UDim2.new(0.5, 2, 0, 32),
+    Size = UDim2.new(0.25, -12, 0, 18), Position = UDim2.new(0.25, 4, 0, 32),
     BackgroundTransparency = 1, Text = "Kills / Hour", FontFace = uiTheme.font,
     TextSize = uiTheme.bodyTextSize, TextColor3 = uiTheme.body, TextXAlignment = Enum.TextXAlignment.Left
 }, summary)
+make("TextLabel", {
+    Size = UDim2.new(0.25, -12, 0, 18), Position = UDim2.new(0.5, 2, 0, 32),
+    BackgroundTransparency = 1, Text = "Calls", FontFace = uiTheme.font,
+    TextSize = uiTheme.bodyTextSize, TextColor3 = uiTheme.body, TextXAlignment = Enum.TextXAlignment.Left
+}, summary)
+make("TextLabel", {
+    Size = UDim2.new(0.25, -12, 0, 18), Position = UDim2.new(0.75, 0, 0, 32),
+    BackgroundTransparency = 1, Text = "Calls / Hour", FontFace = uiTheme.font,
+    TextSize = uiTheme.bodyTextSize, TextColor3 = uiTheme.body, TextXAlignment = Enum.TextXAlignment.Left
+}, summary)
 local killsLabel = make("TextLabel", {
-    Size = UDim2.new(0.5, -16, 0, 31), Position = UDim2.fromOffset(10, 50),
+    Size = UDim2.new(0.25, -12, 0, 31), Position = UDim2.fromOffset(10, 50),
     BackgroundTransparency = 1, FontFace = uiTheme.bold,
     TextSize = 24, TextColor3 = uiTheme.text,
     TextXAlignment = Enum.TextXAlignment.Left
 }, summary)
-local stingerLabel = make("TextLabel", {
-    Size = UDim2.new(0.5, -16, 0, 31), Position = UDim2.new(0.5, 2, 0, 50),
+local killsPerHourLabel = make("TextLabel", {
+    Size = UDim2.new(0.25, -12, 0, 31), Position = UDim2.new(0.25, 4, 0, 50),
     BackgroundTransparency = 1, FontFace = uiTheme.bold,
     TextSize = 24, TextColor3 = uiTheme.text,
     TextXAlignment = Enum.TextXAlignment.Left
+}, summary)
+local callsLabel = make("TextLabel", {
+    Size = UDim2.new(0.25, -12, 0, 31), Position = UDim2.new(0.5, 2, 0, 50),
+    BackgroundTransparency = 1, FontFace = uiTheme.bold,
+    TextSize = 24, TextColor3 = uiTheme.text, TextXAlignment = Enum.TextXAlignment.Left
+}, summary)
+local callsPerHourLabel = make("TextLabel", {
+    Size = UDim2.new(0.25, -12, 0, 31), Position = UDim2.new(0.75, 0, 0, 50),
+    BackgroundTransparency = 1, FontFace = uiTheme.bold,
+    TextSize = 24, TextColor3 = uiTheme.text, TextXAlignment = Enum.TextXAlignment.Left
 }, summary)
 local statsDetailLabel = make("TextLabel", {
-    Size = UDim2.new(1, -20, 0, 70), Position = UDim2.fromOffset(10, 88),
+    Size = UDim2.new(1, -20, 0, 100), Position = UDim2.fromOffset(10, 88),
     BackgroundTransparency = 1, FontFace = uiTheme.font,
     TextSize = uiTheme.bodyTextSize, TextColor3 = uiTheme.body,
     TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Top
@@ -3851,12 +3872,20 @@ end
 startupState.updateUi = function()
     if not alive or not gui.Parent then return end
     killsLabel.Text = isMain() and tostring(startupState.sessionKills) or "—"
-    stingerLabel.Text = isMain()
+    killsPerHourLabel.Text = isMain()
         and tostring(stingersPerHour(startupState.sessionStats.killsTotal)) or "—"
+    callsLabel.Text = isMain() and tostring(startupState.sessionStats.arrivalsTotal) or "—"
+    callsPerHourLabel.Text = isMain()
+        and tostring(stingersPerHour(startupState.sessionStats.arrivalsTotal)) or "—"
     statsDetailLabel.Text = isMain()
-        and ("Called to: " .. tostring(startupState.sessionStats.arrivalsTotal)
+        and ("Uptime: " .. string.format("%02d:%02d:%02d",
+                math.floor(math.max(0, os.time() - startupState.sessionStartedAt) / 3600),
+                math.floor(math.max(0, os.time() - startupState.sessionStartedAt) % 3600 / 60),
+                math.max(0, os.time() - startupState.sessionStartedAt) % 60)
             .. "    Stingers gained: " .. tostring(startupState.sessionStats.stingersGained)
-            .. "\nStingers / Hour: " .. tostring(stingersPerHour(startupState.sessionStats.stingersGained)))
+            .. "    Stingers / Hour: " .. tostring(stingersPerHour(startupState.sessionStats.stingersGained))
+            .. "\nExpected stingers from calls: " .. tostring(expectedArrivalStingers())
+            .. "    If every call was killed: " .. tostring(stingersPerHour(expectedArrivalStingers())) .. "/hr")
         or "Searcher active"
     if isMain() and startupState.thornGoal and startupState.phase ~= "idle"
         and startupState.phase ~= "completion" then
@@ -3903,6 +3932,12 @@ startupState.updateUi = function()
 end
 startupState.updateUi()
 startupState.uiReady = true
+task.spawn(function()
+    while alive and gui.Parent do
+        task.wait(1)
+        if alive and gui.Parent then startupState.updateUi() end
+    end
+end)
 startupStage("UI ready; initialization complete")
 connect(UserInputService.InputBegan, function(input, processed)
     if not processed and input.KeyCode == Enum.KeyCode.J then
