@@ -3040,7 +3040,7 @@ connect(RunService.Heartbeat, function()
                 return
             end
             if confirmedKill then
-                if os.clock() - startupState.defeatAlertAt >= 5 then
+                if os.clock() - startupState.defeatAlertAt >= 0.5 then
                     finishHunt = true
                 else
                     return
