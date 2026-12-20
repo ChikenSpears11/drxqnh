@@ -33,7 +33,7 @@ end
 local preloadPlayers = game:GetService("Players")
 local preloadPlayer = preloadPlayers.LocalPlayer or preloadPlayers.PlayerAdded:Wait()
 startupStage("player ready: " .. preloadPlayer.Name)
-if string.lower(preloadPlayer.Name) ~= "defnotahaxerlo15" then
+if string.lower(preloadPlayer.Name) ~= "illchay_chris" then
     pcall(function()
         game:GetService("RunService"):Set3dRenderingEnabled(false)
     end)
@@ -260,7 +260,7 @@ local function readSaved()
         end)
         if ok and type(decoded) == "table" then
             settings.mainUsername = tostring(decoded.mainUsername or ""):match("^%s*(.-)%s*$")
-            if settings.mainUsername == "" then settings.mainUsername = "DefNotAHaxerLO15" end
+            if settings.mainUsername == "" then settings.mainUsername = "Illchay_Chris" end
             settings.roomCode = tostring(decoded.roomCode or "")
         elseif ok then
             startupStage("settings file was not an object; using defaults")
@@ -279,7 +279,7 @@ local function writeSaved()
 end
 
 readSaved()
-settings.mainUsername = "DefNotAHaxerLO15"
+settings.mainUsername = "Illchay_Chris"
 startupStage("configuration loaded")
 
 local startupState = {}
