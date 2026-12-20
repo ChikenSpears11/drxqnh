@@ -242,7 +242,7 @@ if UPSTASH_REST_TOKEN == "__UPSTASH_REST_TOKEN__" then
 end
 
 local settings = {
-    mainUsername = "DefNotAHaxerLO15",
+    mainUsername = "Illchay_Chris",
     roomCode = "drxqnh"
 }
 
