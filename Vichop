@@ -34,7 +34,27 @@ end
 local preloadPlayers = game:GetService("Players")
 local preloadPlayer = preloadPlayers.LocalPlayer or preloadPlayers.PlayerAdded:Wait()
 startupStage("player ready: " .. preloadPlayer.Name)
-if string.lower(preloadPlayer.Name) ~= string.lower(MAIN_USERNAME) then
+local accountIsMain = string.lower(preloadPlayer.Name) == string.lower(MAIN_USERNAME)
+if not accountIsMain then
+    local resolved, mainUserId = pcall(function()
+        return preloadPlayers:GetUserIdFromNameAsync(MAIN_USERNAME)
+    end)
+    if resolved then
+        accountIsMain = preloadPlayer.UserId == mainUserId
+    else
+        warn("[Vichop/identity-v2] Main UserId lookup failed: " .. tostring(mainUserId))
+    end
+end
+warn("[Vichop/identity-v2] Account: " .. preloadPlayer.Name
+    .. " | UserId: " .. tostring(preloadPlayer.UserId)
+    .. " | Main: " .. MAIN_USERNAME
+    .. " | Role: " .. (accountIsMain and "Main" or "Searcher"))
+if accountIsMain then
+    pcall(function()
+        game:GetService("RunService"):Set3dRenderingEnabled(true)
+    end)
+end
+if not accountIsMain then
     pcall(function()
         game:GetService("RunService"):Set3dRenderingEnabled(false)
     end)
@@ -137,7 +157,7 @@ local function stopAntiAfk()
 end
 bootEnv.VichopAfkCleanup = stopAntiAfk
 
-local preloadIsSearcher = string.lower(preloadPlayer.Name) ~= string.lower(MAIN_USERNAME)
+local preloadIsSearcher = not accountIsMain
 local searcherTargetReady = not preloadIsSearcher
 local mainStartup = { gameReady = preloadIsSearcher, diskScanReady = preloadIsSearcher }
 local function waitForGameChild(parent, name)
@@ -437,7 +457,7 @@ end
 local pendingOk, pendingRaw = startupProtected("pending call setting", function()
     return TeleportService:GetTeleportSetting("VichopPendingCall")
 end)
-if string.lower(player.Name) == string.lower(MAIN_USERNAME) and pendingOk and typeof(pendingRaw) == "string" then
+if accountIsMain and pendingOk and typeof(pendingRaw) == "string" then
     local decodedOk, pending = pcall(function() return HttpService:JSONDecode(pendingRaw) end)
     if decodedOk and type(pending) == "table" and pending.job == game.JobId
         and type(pending.id) == "string" and pending.id ~= startupState.sessionStats.lastArrivalId
@@ -642,7 +662,7 @@ local function findTarget()
 end
 
 local function isMain()
-    return string.lower(player.Name) == string.lower(MAIN_USERNAME)
+    return accountIsMain
 end
 
 -- Read the displayed inventory quantity. Missing UI or an unreadable row is unknown.
