@@ -136,7 +136,7 @@ local function stopAntiAfk()
 end
 bootEnv.VichopAfkCleanup = stopAntiAfk
 
-local preloadIsSearcher = string.lower(preloadPlayer.Name) ~= "defnotahaxerlo15"
+local preloadIsSearcher = string.lower(preloadPlayer.Name) ~= "illchay_chris"
 local searcherTargetReady = not preloadIsSearcher
 local mainStartup = { gameReady = preloadIsSearcher, diskScanReady = preloadIsSearcher }
 local function waitForGameChild(parent, name)
@@ -436,7 +436,7 @@ end
 local pendingOk, pendingRaw = startupProtected("pending call setting", function()
     return TeleportService:GetTeleportSetting("VichopPendingCall")
 end)
-if string.lower(player.Name) == "defnotahaxerlo15" and pendingOk and typeof(pendingRaw) == "string" then
+if string.lower(player.Name) == "illchay_chris" and pendingOk and typeof(pendingRaw) == "string" then
     local decodedOk, pending = pcall(function() return HttpService:JSONDecode(pendingRaw) end)
     if decodedOk and type(pending) == "table" and pending.job == game.JobId
         and type(pending.id) == "string" and pending.id ~= startupState.sessionStats.lastArrivalId
@@ -641,7 +641,7 @@ local function findTarget()
 end
 
 local function isMain()
-    return string.lower(player.Name) == "defnotahaxerlo15"
+    return string.lower(player.Name) == "illchay_chris"
 end
 
 -- Read the displayed inventory quantity. Missing UI or an unreadable row is unknown.
