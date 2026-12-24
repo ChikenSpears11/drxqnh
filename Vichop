@@ -1,4 +1,4 @@
-local MAIN_USERNAME = "Illchay_Chris"
+local MAIN_USERNAME = "DefNotAHaxerLO15"
 local function startupTraceback(err)
     local ok, trace = pcall(function() return debug.traceback(tostring(err), 2) end)
     return ok and trace or tostring(err)
