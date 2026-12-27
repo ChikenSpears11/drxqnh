@@ -211,6 +211,9 @@ _G.TokenHubCleanup = function()
     if typeof(antiLagRestore) == "function" then pcall(antiLagRestore) end
     if type(disconnectCollectibleWalk)=="function" then disconnectCollectibleWalk() end
     tokenHubAlive = false
+    if type(setLobSpectating)=="function" then setLobSpectating(false) end
+    if type(setParticleColorSpectating)=="function" then setParticleColorSpectating(false) end
+    if type(setParticleColorTracking)=="function" then setParticleColorTracking(false) end
     if typeof(discardPreparedPrecisePath) == "function" then discardPreparedPrecisePath() end
     if typeof(clearWalkingRoute) == "function" then clearWalkingRoute() end
     if typeof(combatCancel) == "function" then
@@ -258,7 +261,7 @@ _G.TokenHubCleanup = function()
         humanoid.PlatformStand = false
         humanoid.AutoRotate = true
     end
-    for _, name in ipairs({ "SmileyPredictionEsp", "PreciseAvoidDebug", "MarkRadiusDebug", "DupedLifeEsp", "TokenLifeEsp", "PreciseShotDebug", "FarmPathDebug", "SpotlightBeamDebug", "FlameHighlightDebug", "CannonTrajectoryDebug", "PreciseTimerEsp", "FlameTimerEsp" }) do
+    for _, name in ipairs({ "SmileyPredictionEsp", "PreciseAvoidDebug", "MarkRadiusDebug", "DupedLifeEsp", "TokenLifeEsp", "PreciseShotDebug", "FarmPathDebug", "SpotlightBeamDebug", "FlameHighlightDebug", "LobSparklesDebug", "CannonTrajectoryDebug", "PreciseTimerEsp", "FlameTimerEsp" }) do
         destroyNamed(workspace, name)
         destroyNamed(workspace.CurrentCamera, name)
     end
@@ -467,11 +470,12 @@ conversionLookPercent = 80
 prioritiseTokenLink = false
 requiredFieldTokens = 1
 actionPriorityEnabled = false
-actionPriorityOrder = { "Precise", "Smiley", "Token Link", "Petals", "Tokens" }
+actionPriorityOrder = { "Precise", "Smiley", "Token Link", "Lobs", "Petals", "Tokens" }
 actionPriority = {
     Precise = 70,
     Smiley = 60,
     ["Token Link"] = 50,
+    Lobs = 45,
     Petals = 40,
     Tokens = 30
 }
@@ -2330,6 +2334,108 @@ function drawFlameHighlights()
     end
 end
 
+showLobSparkles = false
+lobSparkleHighlights = {}
+nextLobHighlightAt = 0
+function isLobBall(obj)
+    return obj.Name=="Ball" and obj:IsA("BasePart") and obj:IsDescendantOf(particles)
+end
+
+lobBalls = {}
+for _,obj in ipairs(particles:GetDescendants()) do
+    if isLobBall(obj) then lobBalls[obj]=true end
+end
+tokenHubConnect(particles.DescendantRemoving,function(obj)
+    lobBalls[obj]=nil
+end)
+
+function drawLobSparkleHighlights()
+    if not showLobSparkles then
+        local folder = workspace:FindFirstChild("LobSparklesDebug")
+        if folder then folder:Destroy() end
+        table.clear(lobSparkleHighlights)
+        return
+    end
+    nextLobHighlightAt = os.clock()+0.05
+
+    local seen, ordered = {}, {}
+    for obj in pairs(lobBalls) do
+        if isLobBall(obj) then
+            seen[obj]=true
+            table.insert(ordered,obj)
+        end
+    end
+    for obj, marker in pairs(lobSparkleHighlights) do
+        if not seen[obj] or not obj:IsDescendantOf(particles) or not marker.Parent then
+            marker:Destroy()
+            lobSparkleHighlights[obj] = nil
+        end
+    end
+    if not next(seen) then return end
+    local folder = workspace:FindFirstChild("LobSparklesDebug")
+    if not folder then
+        folder = Instance.new("Folder")
+        folder.Name = "LobSparklesDebug"
+        folder.Parent = workspace
+    end
+    local stacks={}
+    for _, obj in ipairs(ordered) do
+        if not obj:IsDescendantOf(particles) then continue end
+        local position=obj.Position
+        local slot=string.format("%d,%d,%d",math.round(position.X),math.round(position.Y),math.round(position.Z))
+        local row=stacks[slot] or 0
+        stacks[slot]=row+1
+        local marker=lobSparkleHighlights[obj]
+        if not marker then
+            marker=Instance.new("Part")
+            marker.Name="LobMarker"
+            marker.Size=Vector3.new(5,5,5)
+            marker.Anchored=true
+            marker.CanCollide=false
+            marker.CanTouch=false
+            marker.CanQuery=false
+            marker.CastShadow=false
+            marker.Transparency=1
+            local box=Instance.new("SelectionBox")
+            box.Adornee=marker
+            box.Color3=Color3.fromRGB(255,190,40)
+            box.SurfaceColor3=box.Color3
+            box.SurfaceTransparency=0.85
+            box.LineThickness=0.05
+            box.Parent=marker
+            local tag=Instance.new("BillboardGui")
+            tag.Name="LobNameTag"
+            tag.Size=UDim2.fromOffset(180,24)
+            tag.AlwaysOnTop=true
+            tag.Adornee=marker
+            tag.Parent=marker
+            local label=Instance.new("TextLabel")
+            label.Size=UDim2.fromScale(1,1)
+            label.BackgroundTransparency=1
+            label.Text=obj.Name
+            label.TextColor3=Color3.fromRGB(255,205,115)
+            label.TextStrokeTransparency=0.15
+            label.Font=Enum.Font.SourceSansBold
+            label.TextSize=18
+            label.Parent=tag
+            marker.Parent=folder
+            lobSparkleHighlights[obj] = marker
+        end
+        marker.Position=position
+        marker.LobNameTag.StudsOffsetWorldSpace=Vector3.new(0,3+row*0.8,0)
+    end
+end
+
+tokenHubConnect(particles.DescendantAdded,function(obj)
+    if not isLobBall(obj) then return end
+    lobBalls[obj]=true
+    if showLobSparkles then
+        task.defer(function()
+            if tokenHubAlive and showLobSparkles then drawLobSparkleHighlights() end
+        end)
+    end
+end)
+
 function drawFarmPath()
     local folder = workspace:FindFirstChild("FarmPathDebug")
     local route = walkingRoute
@@ -3117,7 +3223,7 @@ end
 
 function navigationGround(params, point, above, below)
     local hit = workspace:Raycast(point + Vector3.new(0,above,0), Vector3.new(0,-(above+below),0),params)
-    if hit and hit.Normal.Y >= 0.72 then return hit.Position end
+    if hit and hit.Normal.Y >= 0.72 then return hit.Position,hit.Normal end
 end
 
 function navigationSweep(params, from, to)
@@ -3131,18 +3237,39 @@ function navigationWalkEdge(params, from, to)
     if delta.Magnitude>60 then return false end
     local count = math.max(1,math.ceil(delta.Magnitude/1.2))
     local previous = from
+    local _, previousNormal=navigationGround(params,from,0.45,0.8)
+    local hasRamp=false
     for index=1,count do
         local point = from:Lerp(to,index/count)
-        local support = index==count and to or navigationGround(params,Vector3.new(point.X,previous.Y,point.Z),1.05,10)
+        local probe=Vector3.new(point.X,previous.Y,point.Z)
+        local support,normal=navigationGround(params,probe,1.35,10)
+        if index==count and support and math.abs(support.Y-to.Y)>0.65 then return false end
         if not support or previous.Y-support.Y>10 then return false end
         local rise=support.Y-previous.Y
         local run=travelFlat(previous,support)
         local middle=previous:Lerp(support,0.5)
         local midGround=math.abs(rise)>0.15 and navigationGround(params,middle,0.65,0.65)
-        local ramp=midGround and math.abs(midGround.Y-middle.Y)<=0.18 and math.abs(rise)<=run*0.95
+        -- At a ramp seam the midpoint need not lie on the line joining the
+        -- two samples. Use the slope of the surfaces on either side.
+        local dx,dz=support.X-previous.X,support.Z-previous.Z
+        local startRise=previousNormal and -(previousNormal.X*dx+previousNormal.Z*dz)/previousNormal.Y or 0
+        local endRise=normal and -(normal.X*dx+normal.Z*dz)/normal.Y or 0
+        local slope=math.max(startRise*math.sign(rise),endRise*math.sign(rise))
+        local ramp=midGround and math.abs(rise)<=run*0.98
+            and (math.abs(midGround.Y-middle.Y)<=0.18 or (slope>0.1 and math.abs(rise)<=slope+0.18
+                and midGround.Y>=math.min(previous.Y,support.Y)-0.12
+                and midGround.Y<=math.max(previous.Y,support.Y)+0.12))
         if ramp then
-            if not navigationSweep(params,previous,support) then return false end
-            previous=support
+            if not navigationSweep(params,previous,support) then
+                -- The front of the clearance box can touch the ramp before
+                -- the feet reach it. Still check overhead and across the seam.
+                local lift=Vector3.new(0,math.min(1,math.abs(rise)+0.25),0)
+                if not navigationSweep(params,previous,previous+lift)
+                    or not navigationSweep(params,previous+lift,support+lift)
+                    or not navigationSweep(params,support+lift,support) then return false end
+            end
+            hasRamp=true
+            previous,previousNormal=support,normal
             continue
         end
         if rise>1 then return false end
@@ -3150,19 +3277,31 @@ function navigationWalkEdge(params, from, to)
             -- Check body clearance above the step before walking onto it.
             local raised=Vector3.new(previous.X,support.Y,previous.Z)
             if not navigationSweep(params,previous,raised) or not navigationSweep(params,raised,support) then return false end
-            previous=support
+            previous,previousNormal=support,normal
             continue
         end
         -- Check the walk off the lip, then the fall; a diagonal sweep cuts into the ledge.
         local lip = Vector3.new(support.X,math.max(previous.Y,support.Y),support.Z)
-        if not navigationSweep(params,previous,lip) or not navigationSweep(params,lip,support) then return false end
+        if not navigationSweep(params,previous,lip) or not navigationSweep(params,lip,support) then
+            if run<0.05 or rise< -0.4 then return false end
+            local ahead=Vector3.new(dx,0,dz).Unit*0.9
+            local _,aheadNormal=navigationGround(params,support+ahead,1.2,0.5)
+            if not aheadNormal or -(aheadNormal.X*ahead.X+aheadNormal.Z*ahead.Z)<0.1 then return false end
+            local lift=Vector3.new(0,1,0)
+            if not navigationSweep(params,previous,previous+lift)
+                or not navigationSweep(params,previous+lift,support+lift)
+                or not navigationSweep(params,support+lift,support) then return false end
+            hasRamp=true
+            previous,previousNormal=support,normal
+            continue
+        end
         local low = Vector3.new(0,0.42,0)
         local level = Vector3.new(support.X,previous.Y,support.Z)
         local step = level-previous
         if step.Magnitude>0.05 and workspace:Raycast(previous+low,step,params) then return false end
-        previous=support
+        previous,previousNormal=support,normal
     end
-    return true
+    return true,hasRamp
 end
 
 function navigationDisplayEdges(root)
@@ -3899,8 +4038,15 @@ function navigationPlan(humanoid, root, raw, grid, active, groundedFieldWalk, sn
         local start = points[i-1].Position
         local rise = target.Y-start.Y
         local marked = (grid and point or raw[i-1]).Action==jump
+        if marked or math.abs(rise)>0.4 then
+            local walkable,ramp=navigationWalkEdge(params,start,target)
+            if walkable then
+                entry.ramp=ramp
+                if ramp then entry.walkReason="Continuous ramp surface detected" end
+                continue
+            end
+        end
         if rise < -0.55 or (not marked and rise<=1) then continue end
-        if navigationWalkEdge(params,start,target) then continue end
         local duration
         if snapGround then
             target,duration=navigationJumpLanding(params,humanoid,start,target,raw[i+1])
@@ -4065,7 +4211,7 @@ function navigationSegments(h,root,raw,route,active)
             local chosen,flight,trace
             for j=i+1,math.min(i+12,#points) do
                 local a,b=points[j-1],points[j]
-                if raw[j].Label=="Climb" or raw[j-1].Label=="Climb" then break end
+                if b.ramp or raw[j].Label=="Climb" or raw[j-1].Label=="Climb" then break end
                 elapsed+=(b.Position-a.Position).Magnitude/math.max(h.WalkSpeed,1)
                 if j~=#points and (j-i)%3~=0 and b.Position.Y-p.Position.Y<=1 then continue end
                 local offer,arc=navigationShortcut(params,h,p.Position,b.Position,raw.disconnected and math.huge or elapsed,rate,fall)
@@ -4548,7 +4694,7 @@ function commandWalk(humanoid,root,goal,token)
     humanoid:MoveTo(goal)
 end
 
-function walkMove(humanoid, root, pos, alreadyGuarded)
+function walkMove(humanoid, root, pos, alreadyGuarded, lobTarget)
     if humanoid and root then yieldUrgentPetalsForTask(humanoid, root) end
     if boostMode and not hiveClaimTarget then
         local field = selectedFieldName and flowerZones:FindFirstChild(selectedFieldName)
@@ -4573,20 +4719,20 @@ function walkMove(humanoid, root, pos, alreadyGuarded)
     pos = guarded
     if not useTweening then
         if typeof(travelTween) == "Instance" or root.Anchored or travelNoclip then releaseTravel(root) end
-        if ((preciseRouteLocked and preciseStraight) or petalWalkingThisFrame or collectibleForGoal(pos)~=nil)
+        if (lobTarget or (preciseRouteLocked and preciseStraight) or petalWalkingThisFrame or collectibleForGoal(pos)~=nil)
             and preciseWalkSegmentClear(humanoid, root, pos) then
             clearWalkingRoute()
             preciseWalkingThisFrame = true
             humanoid.PlatformStand = false
             humanoid.AutoRotate = true
             local flat = Vector3.new(pos.X, root.Position.Y, pos.Z)
-            local target = collectibleForGoal(flat) or petalWalkingThisFrame and (urgentPetalTrip and urgentPetalTrip.stem and urgentPetalTrip.stem.obj
+            local target = lobTarget or collectibleForGoal(flat) or petalWalkingThisFrame and (urgentPetalTrip and urgentPetalTrip.stem and urgentPetalTrip.stem.obj
                 or (petalRoute.points and petalRoute.points[petalRoute.index] and petalRoute.points[petalRoute.index].obj))
                 or preciseFarm.target or preciseFarm.standTarget
             if walkCommandHumanoid ~= humanoid or walkCommandPreciseTarget ~= target
                 or not walkCommandTarget or (walkCommandTarget - flat).Magnitude > 0.25
                 or os.clock() - walkCommandAt > 1 then
-                commandWalk(humanoid,root,flat,collectibleForGoal(flat))
+                commandWalk(humanoid,root,flat,not lobTarget and collectibleForGoal(flat) or nil)
                 walkCommandHumanoid = humanoid
                 walkCommandTarget = flat
                 walkCommandPreciseTarget = target
@@ -4601,7 +4747,7 @@ function walkMove(humanoid, root, pos, alreadyGuarded)
         walkCommandPreciseTarget = nil
         local feetGoal = Vector3.new(pos.X, root.Position.Y - humanoid.HipHeight - root.Size.Y * 0.5, pos.Z)
         local preciseTarget = preciseRouteLocked and preciseStraight and (preciseFarm.target or preciseFarm.standTarget) or nil
-        pathfindMove(humanoid, root, feetGoal, nil, false, preciseTarget, collectibleForGoal(feetGoal))
+        pathfindMove(humanoid, root, feetGoal, nil, false, preciseTarget, not lobTarget and collectibleForGoal(feetGoal) or nil)
         return
     end
     if preciseStraight then
@@ -4613,7 +4759,7 @@ function walkMove(humanoid, root, pos, alreadyGuarded)
         preciseWalkingThisFrame = true
     end
     local flat = Vector3.new(pos.X, root.Position.Y, pos.Z)
-    local collectible=collectibleForGoal(flat)
+    local collectible=not lobTarget and collectibleForGoal(flat) or nil
     if not collectible and (flat - root.Position).Magnitude <= 1 then
         walkCommandTarget = nil
         walkCommandHumanoid = humanoid
@@ -4622,7 +4768,7 @@ function walkMove(humanoid, root, pos, alreadyGuarded)
     end
     local now = os.clock()
     if walkCommandHumanoid == humanoid and walkCommandTarget then
-        if not preciseRouteLocked and not boostMode then
+        if not lobTarget and not preciseRouteLocked and not boostMode then
             local oldVector = Vector3.new(walkCommandTarget.X - root.Position.X, 0, walkCommandTarget.Z - root.Position.Z)
             local newVector = Vector3.new(flat.X - root.Position.X, 0, flat.Z - root.Position.Z)
             local reverses = oldVector.Magnitude > 1 and newVector.Magnitude > 1 and oldVector.Unit:Dot(newVector.Unit) < -0.35
@@ -4632,9 +4778,9 @@ function walkMove(humanoid, root, pos, alreadyGuarded)
         end
         -- Keep an unchanged MoveTo running, but issue the next precise shot's
         -- command immediately even if its center overlaps the previous shot.
-        local preciseTarget = preciseRouteLocked and (preciseFarm.target or preciseFarm.standTarget) or nil
-        if (not preciseRouteLocked or walkCommandPreciseTarget == preciseTarget)
-            and (walkCommandTarget - flat).Magnitude < (boostMode and 0.1 or 1.25) and now - walkCommandAt < 1.5
+        local preciseTarget = lobTarget or (preciseRouteLocked and (preciseFarm.target or preciseFarm.standTarget))
+        if (not (preciseRouteLocked or lobTarget) or walkCommandPreciseTarget == preciseTarget)
+            and (walkCommandTarget - flat).Magnitude < (boostMode and 0.1 or lobTarget and 0.25 or 1.25) and now - walkCommandAt < 1.5
             and (not collectible or collectibleWalkConnection~=nil) then
             if farmPathQueue then
                 farmPath = farmPathQueue
@@ -4657,7 +4803,7 @@ function walkMove(humanoid, root, pos, alreadyGuarded)
     walkCommandTarget = flat
     walkCommandHumanoid = humanoid
     walkCommandAt = now
-    walkCommandPreciseTarget = preciseRouteLocked and (preciseFarm.target or preciseFarm.standTarget) or nil
+    walkCommandPreciseTarget = lobTarget or (preciseRouteLocked and (preciseFarm.target or preciseFarm.standTarget))
 end
 
 function routeAroundShots(root, pos)
@@ -8525,7 +8671,7 @@ drxSubsectionGroups = {
     Combat = { ["Combat Settings"] = "Settings", ["Field Mobs"] = "Settings",
         ["Coconut Crab"] = "Bosses", ["Auto Bosses"] = "Bosses",
         ["Boss Timers"] = "Timers", ["Mob Timers"] = "Timers" },
-    Debug = { ["Movement Diagnostics"] = "Movement", ["Decision History"] = "History", ["Live Decisions"] = "Live", ["Lineup Decisions"] = "Live" }
+    Debug = { ["Particle Color Tracking"] = "Tracking", ["Movement Diagnostics"] = "Movement", ["Decision History"] = "History", ["Live Decisions"] = "Live", ["Lineup Decisions"] = "Live" }
 }
 
 function drxSectionGroup(tab, name)
@@ -9738,6 +9884,345 @@ ExtrasTab:CreateSection("Movement Diagnostics")
 movementDebugReadout=ExtrasTab:CreateParagraph({Title="Movement",Content="Waiting for path movement"})
 ExtrasTab:CreateButton({Name="Copy Movement Diagnostics",Callback=function()
     if typeof(setclipboard)=="function" then setclipboard(movementDebugText()) end
+end})
+
+particleColorTracking = {
+    watched={}, matches={}, entries={}, names={}, sequence=0,
+    unknownTokens={}, unknownOrder={}, pendingBalls={}, ballReports=setmetatable({}, {__mode="k"}), ballSerial=0,
+    collectibleAssets={}, recentBalls={},
+}
+
+function trackUnknownCollectible(decal)
+    local tracker=particleColorTracking
+    if not tracker.logging or not tokenHubAlive or not decal:IsDescendantOf(folder)
+        or type(extractId)~="function" then return end
+    local id=extractId(decal.Texture)
+    if not id then return end
+    local token=decal:FindFirstAncestorWhichIsA("BasePart")
+    if not token or not token:IsDescendantOf(folder) then return end
+    local path=decal:GetFullName()
+    tracker.collectibleAssets[id]=path
+    if tokenRegistry[id] or getTokenName(token) then return end
+    if not tracker.unknownTokens[id] then
+        table.insert(tracker.unknownOrder,id)
+        consoleLog("Unknown collectible | rbxassetid://"..id.." | "..path)
+    end
+    tracker.unknownTokens[id]=path
+end
+
+function trackedBallDecalText(decals,full)
+    local tracker=particleColorTracking
+    local lines={}
+    for _,decal in ipairs(decals) do
+        local id=decal.id
+        local token=id and tokenRegistry[id]
+        local collectible=id and tracker.collectibleAssets[id]
+        local status=token or (collectible and "Seen on a collectible with no registered name"
+            or "No token match yet")
+        if token and collectible then status=token.." · also seen on a collectible" end
+        local asset=id and "rbxassetid://"..id or "No asset ID"
+        table.insert(lines,string.format("  %s · %s · %s",decal.name,asset,status))
+        if full and collectible then table.insert(lines,"    Collectible: "..collectible) end
+    end
+    if #lines==0 then table.insert(lines,"  Waiting for decals") end
+    return table.concat(lines,"\n")
+end
+
+function particleColorDescription(color)
+    if typeof(color)=="Color3" then
+        return string.format("RGB [%d, %d, %d]",math.round(color.R*255),math.round(color.G*255),math.round(color.B*255))
+    end
+    if typeof(color)=="ColorSequence" then
+        local colors,seen={},{}
+        for _,keypoint in ipairs(color.Keypoints) do
+            local label=particleColorDescription(keypoint.Value)
+            if not seen[label] then
+                seen[label]=true
+                table.insert(colors,label)
+            end
+        end
+        return table.concat(colors," → ")
+    end
+    return "No Color property"
+end
+
+function queueTrackedBallReport(object)
+    local tracker=particleColorTracking
+    if not tracker.logging then return end
+    local ball=object
+    while ball and ball~=particles and not isLobBall(ball) do ball=ball.Parent end
+    if not ball or ball==particles or tracker.pendingBalls[ball] then return end
+    tracker.pendingBalls[ball]=true
+    task.defer(function()
+        tracker.pendingBalls[ball]=nil
+        if not tokenHubAlive or not tracker.logging or not isLobBall(ball) then return end
+        local descendants,decals={},{}
+        for _,child in ipairs(ball:GetDescendants()) do
+            table.insert(descendants,string.format("%s (%s)",child:GetFullName(),child.ClassName))
+            if child:IsA("Decal") then
+                table.insert(decals,{name=child.Name,id=extractId(child.Texture)})
+            end
+        end
+        table.sort(descendants)
+        table.sort(decals,function(a,b) return a.name<b.name end)
+        local entry=tracker.ballReports[ball]
+        if not entry then
+            tracker.ballSerial+=1
+            entry={id=tracker.ballSerial}
+            tracker.ballReports[ball]=entry
+            table.insert(tracker.recentBalls,1,entry)
+            if #tracker.recentBalls>30 then table.remove(tracker.recentBalls) end
+        end
+        entry.color=particleColorDescription(ball.Color)
+        entry.path=ball:GetFullName()
+        entry.decals=decals
+        local report=string.format("Ball #%d · %s\n%s\n  %d descendants\n%s",
+            entry.id,entry.color,trackedBallDecalText(decals,true),#descendants,
+            #descendants>0 and table.concat(descendants,"\n") or "  No descendants")
+        if report~=entry.report then
+            entry.report=report
+            consoleLog(report)
+        end
+    end)
+end
+
+function updateParticleSpectateCamera()
+    local tracker=particleColorTracking
+    local target, source, newest=nil,nil,0
+    if (tracker.spectating or tracker.spectatingLobs) and tokenHubAlive then
+        for object,sequence in pairs(tracker.matches) do
+            if sequence>newest and object:IsDescendantOf(particles)
+                and (not tracker.spectatingLobs or isLobBall(object)) then
+                local part=object:IsA("BasePart") and object or object:FindFirstAncestorWhichIsA("BasePart")
+                if part and part:IsDescendantOf(particles) then
+                    target,source,newest=part,object,sequence
+                end
+            end
+        end
+    end
+    local camera=workspace.CurrentCamera
+    local saved=tracker.savedCamera
+    if saved and (not target or saved.camera~=camera) then
+        if saved.camera.CameraSubject==tracker.cameraTarget or not saved.camera.CameraSubject then
+            local subject=saved.subject
+            if not subject or not subject.Parent then
+                local character=player.Character
+                subject=character and character:FindFirstChildOfClass("Humanoid")
+            end
+            if subject then saved.camera.CameraSubject=subject end
+            saved.camera.CameraType=saved.cameraType
+        end
+        tracker.savedCamera=nil
+        tracker.cameraTarget=nil
+    end
+    tracker.cameraSource=source
+    if camera and target then
+        if not tracker.savedCamera then
+            tracker.savedCamera={camera=camera,subject=camera.CameraSubject,cameraType=camera.CameraType}
+        end
+        camera.CameraSubject=target
+        camera.CameraType=Enum.CameraType.Custom
+        tracker.cameraTarget=target
+    end
+end
+
+function updateParticleColorWatchers()
+    local tracker=particleColorTracking
+    if not tokenHubAlive or not (tracker.logging or tracker.spectating or tracker.spectatingLobs) then
+        if tracker.added then tracker.added:Disconnect(); tracker.added=nil end
+        if tracker.removing then tracker.removing:Disconnect(); tracker.removing=nil end
+        if tracker.collectibleAdded then tracker.collectibleAdded:Disconnect(); tracker.collectibleAdded=nil end
+        if tracker.collectibleRemoving then tracker.collectibleRemoving:Disconnect(); tracker.collectibleRemoving=nil end
+        for _,entry in pairs(tracker.watched) do
+            entry.name:Disconnect()
+            if entry.color then entry.color:Disconnect() end
+            if entry.texture then entry.texture:Disconnect() end
+        end
+        table.clear(tracker.watched)
+        table.clear(tracker.matches)
+        return
+    end
+    if tracker.added then return end
+    local function refreshCamera()
+        if not (tracker.spectating or tracker.spectatingLobs) or tracker.cameraRefreshPending then return end
+        tracker.cameraRefreshPending=true
+        task.defer(function()
+            tracker.cameraRefreshPending=false
+            if (tracker.spectating or tracker.spectatingLobs) and tokenHubAlive then updateParticleSpectateCamera() end
+        end)
+    end
+    local function watch(part,container)
+        if tracker.watched[part] then return end
+        local ok, signal=pcall(function()
+            local colorType=typeof(part.Color)
+            if colorType=="Color3" or colorType=="ColorSequence" then
+                return part:GetPropertyChangedSignal("Color")
+            end
+        end)
+        local colorSignal=ok and signal
+        local function record()
+            if not tracker.logging or not tracker.watched[part] or not part:IsDescendantOf(container) then return end
+            local name=part.Name
+            local key=container.Name.."."..name
+            local entry=tracker.entries[key]
+            if not entry then
+                entry={name=name,container=container.Name,colors={}, colorSet={}}
+                tracker.entries[key]=entry
+                table.insert(tracker.names,key)
+            end
+            local color=particleColorDescription(colorSignal and part.Color)
+            if not entry.colorSet[color] then
+                entry.colorSet[color]=true
+                table.insert(entry.colors,color)
+            end
+            entry.path=part:GetFullName()
+            if container==particles then
+                queueTrackedBallReport(part)
+            elseif part:IsA("Decal") then
+                task.defer(trackUnknownCollectible,part)
+            end
+        end
+        local function changed()
+            record()
+            if tracker.spectatingLobs and (part.Parent==particles or tracker.cameraSource==part) then
+                refreshCamera()
+            end
+        end
+        tracker.watched[part]={
+            name=part:GetPropertyChangedSignal("Name"):Connect(changed),
+            color=colorSignal and colorSignal:Connect(changed),
+            texture=part:IsA("Decal")
+                and part:GetPropertyChangedSignal("Texture"):Connect(record) or nil,
+            record=record,
+        }
+        if container==particles then
+            tracker.sequence+=1
+            tracker.matches[part]=tracker.sequence
+        end
+        record()
+        if container==particles then refreshCamera() end
+    end
+    local function unwatch(part)
+        local entry=tracker.watched[part]
+        if entry then
+            entry.name:Disconnect()
+            if entry.color then entry.color:Disconnect() end
+            if entry.texture then entry.texture:Disconnect() end
+            tracker.watched[part]=nil
+        end
+        tracker.matches[part]=nil
+        if tracker.cameraSource==part or tracker.cameraTarget==part then refreshCamera() end
+    end
+    tracker.added=particles.DescendantAdded:Connect(function(part) watch(part,particles) end)
+    tracker.removing=particles.DescendantRemoving:Connect(unwatch)
+    tracker.collectibleAdded=folder.DescendantAdded:Connect(function(part) watch(part,folder) end)
+    tracker.collectibleRemoving=folder.DescendantRemoving:Connect(unwatch)
+    for _,part in ipairs(particles:GetDescendants()) do watch(part,particles) end
+    for _,part in ipairs(folder:GetDescendants()) do watch(part,folder) end
+end
+
+function setParticleColorTracking(enabled)
+    local tracker=particleColorTracking
+    local wasWatching=tracker.added~=nil
+    tracker.logging=enabled
+    updateParticleColorWatchers()
+    if enabled and wasWatching then
+        for _,entry in pairs(tracker.watched) do entry.record() end
+    end
+end
+
+function syncParticleSpectating()
+    local tracker=particleColorTracking
+    local enabled=(tracker.spectating or tracker.spectatingLobs) and tokenHubAlive
+    if enabled and not tracker.cameraChanged then
+        tracker.cameraChanged=workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(updateParticleSpectateCamera)
+    elseif not enabled and tracker.cameraChanged then
+        tracker.cameraChanged:Disconnect()
+        tracker.cameraChanged=nil
+    end
+    updateParticleColorWatchers()
+    updateParticleSpectateCamera()
+end
+
+function setParticleColorSpectating(enabled)
+    particleColorTracking.spectating=enabled
+    syncParticleSpectating()
+end
+
+function setLobSpectating(enabled)
+    particleColorTracking.spectatingLobs=enabled
+    syncParticleSpectating()
+end
+
+function particleColorTrackingText(full)
+    local tracker=particleColorTracking
+    local lines={string.format("Particles and Collectibles | %s | %d distinct names",
+        tracker.logging and "Tracking" or "Paused",#tracker.names)}
+    if tracker.spectating then
+        local target=tracker.cameraSource
+        table.insert(lines,target and ("Spectating "..target:GetFullName()) or "Spectating enabled, waiting for a part")
+    end
+    if #tracker.names==0 then table.insert(lines,"No objects recorded yet.") end
+    local first=full and 1 or math.max(1,#tracker.names-11)
+    if first>1 then table.insert(lines,"Latest 12 names. Copy Tracking Inventory for all names and paths.") end
+    for i=#tracker.names,first,-1 do
+        local name=tracker.names[i]
+        local entry=tracker.entries[name]
+        local colors=table.concat(entry.colors,"; ",1,full and #entry.colors or math.min(2,#entry.colors))
+        if not full and #entry.colors>2 then colors=colors..string.format(" (+%d)",#entry.colors-2) end
+        table.insert(lines,string.format("%s · %s — %s",entry.container,entry.name,colors))
+        if full then table.insert(lines,"  "..entry.path) end
+    end
+    return table.concat(lines,"\n")
+end
+
+function trackedLobTokensText(full)
+    local tracker=particleColorTracking
+    if #tracker.recentBalls==0 then return "Waiting for a Ball under Workspace.Particles." end
+    local lines={string.format("%d Balls observed",tracker.ballSerial)}
+    local count=full and #tracker.recentBalls or math.min(5,#tracker.recentBalls)
+    for i=1,count do
+        local entry=tracker.recentBalls[i]
+        table.insert(lines,"")
+        table.insert(lines,string.format("Ball #%d · %s",entry.id,entry.color))
+        if full then table.insert(lines,entry.path) end
+        table.insert(lines,trackedBallDecalText(entry.decals,full))
+    end
+    return table.concat(lines,"\n")
+end
+
+function unknownCollectiblesText(full)
+    local tracker=particleColorTracking
+    local lines={string.format("%d unregistered collectible asset IDs",#tracker.unknownOrder)}
+    local first=full and 1 or math.max(1,#tracker.unknownOrder-5)
+    for i=#tracker.unknownOrder,first,-1 do
+        local id=tracker.unknownOrder[i]
+        table.insert(lines,"rbxassetid://"..id.."\n  "..tracker.unknownTokens[id])
+    end
+    return table.concat(lines,"\n")
+end
+
+ExtrasTab:CreateSection("Particle Color Tracking")
+particleColorToggle=ExtrasTab:CreateToggle({
+    Name="Track Particles and Collectibles",
+    Flag="TrackParticleColor251122111",
+    CurrentValue=true,
+    Callback=setParticleColorTracking,
+})
+ExtrasTab:CreateToggle({
+    Name="Spectate Latest Particle",
+    Flag="SpectateParticleColor251122111",
+    CurrentValue=false,
+    Callback=setParticleColorSpectating,
+})
+lobTokenReadout=ExtrasTab:CreateParagraph({Title="Lob Token Decals",Content=trackedLobTokensText()})
+unknownCollectiblesReadout=ExtrasTab:CreateParagraph({Title="Unknown Collectibles",Content=unknownCollectiblesText()})
+particleColorReadout=ExtrasTab:CreateParagraph({Title="Particle and Collectible Inventory",Content=particleColorTrackingText()})
+ExtrasTab:CreateButton({Name="Copy Tracking Inventory",Callback=function()
+    if typeof(setclipboard)=="function" then
+        setclipboard("LOB TOKEN DECALS\n"..trackedLobTokensText(true).."\n\nUNKNOWN COLLECTIBLES\n"
+            ..unknownCollectiblesText(true).."\n\nINVENTORY\n"..particleColorTrackingText(true))
+    end
 end})
 antiLagBuild(VisualsTab)
 Tab = FarmTab
@@ -11034,6 +11519,16 @@ if #fieldNames > 0 then
 end
 
 FarmTab:CreateSection("Autofarm")
+farmLobs=true
+FarmTab:CreateToggle({
+    Name="Collect Lobs",
+    Flag="CollectLobs",
+    CurrentValue=true,
+    Callback=function(value)
+        farmLobs=value
+        if not value then lobChase=nil end
+    end,
+})
 
 Tab:CreateToggle({
     Name = "Auto Collect",
@@ -12013,6 +12508,23 @@ VisualsTab:CreateToggle({
         showFlames = Value
         if not Value then drawFlameHighlights() end
     end
+})
+
+VisualsTab:CreateToggle({
+    Name = "Highlight Lobs",
+    Flag = "ShowLobSparkles",
+    CurrentValue = false,
+    Callback = function(value)
+        showLobSparkles = value
+        drawLobSparkleHighlights()
+    end
+})
+
+VisualsTab:CreateToggle({
+    Name = "Spectate Lobs",
+    Flag = "SpectateLobs",
+    CurrentValue = false,
+    Callback = setLobSpectating,
 })
 
 VisualsTab:CreateToggle({
@@ -13705,6 +14217,8 @@ function getTokenName(obj)
     end
     return nil
 end
+
+setParticleColorTracking(particleColorToggle.Value)
 
 function process(obj)
     if not obj:IsA("BasePart") then return end
@@ -17445,6 +17959,9 @@ function serviceFieldReturn(humanoid, root, zone)
 end
 
 function runFarmAction(name, humanoid, root)
+    if name == "Lobs" then
+        return collectLob(humanoid,root)
+    end
     if name == "Precise" then
         if farmPrecise and preciseFarm.standTarget and preciseSelect(root, currentGoal(), nil, nil) then
             preciseReleaseStand()
@@ -17495,6 +18012,52 @@ function runFarmAction(name, humanoid, root)
         return false
     end
     return false
+end
+
+function collectLob(humanoid,root)
+    if not farmLobs then return false end
+    local zone=getSelectedZone()
+    if not zone or not isInsideField(root.Position,zone) then
+        lobChase=nil
+        return false
+    end
+    local now=os.clock()
+    local chase=lobChase
+    local ball=chase and chase.root==root and chase.zone==zone and chase.ball
+    if not ball or not isLobBall(ball) or not isInsideField(Vector3.new(ball.Position.X,root.Position.Y,ball.Position.Z),zone) then
+        ball=nil
+        local best=math.huge
+        for candidate in pairs(lobBalls) do
+            if not isLobBall(candidate) then continue end
+            local position=candidate.Position
+            local distance=travelFlat(root.Position,position)
+            if distance<best and isInsideField(Vector3.new(position.X,root.Position.Y,position.Z),zone) then
+                best,ball=distance,candidate
+            end
+        end
+        if not ball then lobChase=nil; return false end
+        chase={root=root,zone=zone,ball=ball,nextUpdate=0}
+        lobChase=chase
+    end
+    travelThisFrame=true
+    if now<chase.nextUpdate then return true end
+    chase.nextUpdate=now+0.05
+    local pos=ball.Position
+    local target=Vector3.new(pos.X,root.Position.Y,pos.Z)
+    if chase.position then
+        local delta=Vector3.new(target.X-chase.position.X,0,target.Z-chase.position.Z)
+        local dt=now-chase.sampleAt
+        if dt>0 and dt<=0.2 and delta.Magnitude>0.05 then
+            -- A small lead helps with moving targets, including animated Balls.
+            local lead=delta.Unit*math.min(delta.Magnitude*0.12/dt,5)
+            if isInsideField(target+lead,zone) then target+=lead end
+        end
+    end
+    chase.position=Vector3.new(pos.X,root.Position.Y,pos.Z)
+    chase.sampleAt=now
+    walkMove(humanoid,root,target,false,ball)
+    explainDecision("Lobs","Following the tracked Ball and updating its position every 0.05s")
+    return true
 end
 
 function runFieldGather(humanoid, root)
@@ -17557,7 +18120,7 @@ function runFarmActions(humanoid, root)
             return a.priority > b.priority
         end)
     else
-        for index, name in ipairs({ "Precise", "Smiley", "Token Link", "Petals", "Token Continue", "Token Select" }) do
+        for index, name in ipairs(actionPriorityOrder) do
             table.insert(order, { name = name, index = index })
         end
     end
@@ -18555,6 +19118,9 @@ tokenHubConnect(RunService.Heartbeat, function(delta)
             { lineupDetailsReadout, "Lineup Decisions", lineupDetailsText },
             { cannonDebugReadout, "Cannon Routes", cannonDebugText },
             { movementDebugReadout, "Movement", movementDebugText },
+            { particleColorReadout, "Particle and Collectible Inventory", particleColorTrackingText },
+            { lobTokenReadout, "Lob Token Decals", trackedLobTokensText },
+            { unknownCollectiblesReadout, "Unknown Collectibles", unknownCollectiblesText },
             { consoleReadout, "Console", consoleBody },
         }
         local backgroundDue = now >= (nextBackgroundReadout or 0)
@@ -18602,6 +19168,9 @@ tokenHubConnect(RunService.Heartbeat, function(delta)
         elseif tweenRoot then
             tweenRoot.Anchored = true
         end
+    end
+    if showLobSparkles and os.clock()>=nextLobHighlightAt then
+        drawLobSparkleHighlights()
     end
     if os.clock() - avoidDrawAt >= 0.15 then
         avoidDrawAt = os.clock()
