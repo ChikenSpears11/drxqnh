@@ -25,7 +25,6 @@ function gatherTaskActive()
         or (lockedFarmToken and lockedFarmToken.Parent)
         or (petalRoute and petalRoute.points)
         or returnFieldTarget
-        or travelGoal
 end
 
 function gatherMayInterrupt(kind, alreadyActive)
@@ -201,7 +200,6 @@ function destroyNamed(parent, name)
 end
 
 _G.TokenHubCleanup = function()
-    if restoreCustomWalkSpeed then restoreCustomWalkSpeed() end
     if drxReleasePointer then drxReleasePointer() end
     if optimizer and optimizer.ready then
         pcall(optimizerClose, true)
@@ -235,8 +233,6 @@ _G.TokenHubCleanup = function()
     pcall(function()
         RunService:UnbindFromRenderStep("TokenHubGlide")
     end)
-    if typeof(travelTween) == "Instance" then pcall(function() travelTween:Cancel() end) end
-    if travelTweenDriver then pcall(function() travelTweenDriver:Destroy() end) end
     pcall(function()
         RunService:Set3dRenderingEnabled(true)
     end)
@@ -3141,7 +3137,7 @@ end
 
 -- Predict without changing outcomes, target locks, or the activation radius.
 function prepareNextPrecisePath(humanoid, root, target, center, goal)
-    if useTweening or not target or not center then return end
+    if not target or not center then return end
     local away = Vector3.new(root.Position.X - center.X, 0, root.Position.Z - center.Z)
     local projected = Vector3.new(center.X, root.Position.Y, center.Z)
     if away.Magnitude > 0.1 then projected += away.Unit * 3 end
@@ -4266,7 +4262,6 @@ function movementDebugText()
     local report=movementDebug
     local route=walkingRoute
     local lines={report.action or "Waiting for path movement",report.reason or ""}
-    if useTweening then table.insert(lines,"Tweening enabled") end
     if route then
         table.insert(lines,string.format("Planner: %s | Waypoint: %s | Plans: %d",
             route.planner or "waiting",tostring(route.visualIndex or "-"),route.planCount or 0))
@@ -4507,7 +4502,7 @@ function pathfindMove(humanoid, root, goal, onArrive, persistent, preciseTarget,
     task.spawn(function()
         local workerOk, workerError = xpcall(function()
         local function active()
-            return walkingRoute == route and tokenHubAlive and autoFarm and not stopEverything and not useTweening
+            return walkingRoute == route and tokenHubAlive and autoFarm and not stopEverything
                 and root.Parent == player.Character and humanoid.Health > 0
                 and (persistent or os.clock() - route.requestedAt < 0.6)
         end
@@ -4640,7 +4635,7 @@ function preciseWalkSegmentClear(humanoid, root, pos)
     params.RespectCanCollide = true
     local lift = humanoid.HipHeight + root.Size.Y * 0.5
     local feet = root.Position - Vector3.new(0, lift, 0)
-    if useJumpShortcuts and not useTweening and delta.Magnitude > 0.1 then
+    if useJumpShortcuts and delta.Magnitude > 0.1 then
         local start = navigationGround(params,feet,1,2)
         local finish = navigationGround(params,feet+delta,1.5,2)
         if start and finish and not navigationWalkEdge(params,start,finish) then return false end
@@ -4717,93 +4712,36 @@ function walkMove(humanoid, root, pos, alreadyGuarded, lobTarget)
         if not field or not isInsideField(guarded, field) then return end
     end
     pos = guarded
-    if not useTweening then
-        if typeof(travelTween) == "Instance" or root.Anchored or travelNoclip then releaseTravel(root) end
-        if (lobTarget or (preciseRouteLocked and preciseStraight) or petalWalkingThisFrame or collectibleForGoal(pos)~=nil)
-            and preciseWalkSegmentClear(humanoid, root, pos) then
-            clearWalkingRoute()
-            preciseWalkingThisFrame = true
-            humanoid.PlatformStand = false
-            humanoid.AutoRotate = true
-            local flat = Vector3.new(pos.X, root.Position.Y, pos.Z)
-            local target = lobTarget or collectibleForGoal(flat) or petalWalkingThisFrame and (urgentPetalTrip and urgentPetalTrip.stem and urgentPetalTrip.stem.obj
-                or (petalRoute.points and petalRoute.points[petalRoute.index] and petalRoute.points[petalRoute.index].obj))
-                or preciseFarm.target or preciseFarm.standTarget
-            if walkCommandHumanoid ~= humanoid or walkCommandPreciseTarget ~= target
-                or not walkCommandTarget or (walkCommandTarget - flat).Magnitude > 0.25
-                or os.clock() - walkCommandAt > 1 then
-                commandWalk(humanoid,root,flat,not lobTarget and collectibleForGoal(flat) or nil)
-                walkCommandHumanoid = humanoid
-                walkCommandTarget = flat
-                walkCommandPreciseTarget = target
-                walkCommandAt = os.clock()
-            end
-            farmPath = farmPathQueue or { flat }
-            farmPathQueue = nil
-            farmPathAt = os.clock()
-            return
-        end
-        walkCommandTarget = nil
-        walkCommandPreciseTarget = nil
-        local feetGoal = Vector3.new(pos.X, root.Position.Y - humanoid.HipHeight - root.Size.Y * 0.5, pos.Z)
-        local preciseTarget = preciseRouteLocked and preciseStraight and (preciseFarm.target or preciseFarm.standTarget) or nil
-        pathfindMove(humanoid, root, feetGoal, nil, false, preciseTarget, not lobTarget and collectibleForGoal(feetGoal) or nil)
-        return
-    end
-    if preciseStraight then
-        -- Keep the precise walk active while inside a disk awaiting its green
-        -- ring, including frames where MoveTo has less than one stud left.
-        if not travelNoclip then
-            setTravelNoclip(true)
-        end
+    if root.Anchored or travelNoclip then releaseTravel(root) end
+    if (lobTarget or (preciseRouteLocked and preciseStraight) or petalWalkingThisFrame or collectibleForGoal(pos)~=nil)
+        and preciseWalkSegmentClear(humanoid, root, pos) then
+        clearWalkingRoute()
         preciseWalkingThisFrame = true
-    end
-    local flat = Vector3.new(pos.X, root.Position.Y, pos.Z)
-    local collectible=not lobTarget and collectibleForGoal(flat) or nil
-    if not collectible and (flat - root.Position).Magnitude <= 1 then
-        walkCommandTarget = nil
-        walkCommandHumanoid = humanoid
-        walkCommandPreciseTarget = nil
+        humanoid.PlatformStand = false
+        humanoid.AutoRotate = true
+        local flat = Vector3.new(pos.X, root.Position.Y, pos.Z)
+        local target = lobTarget or collectibleForGoal(flat) or petalWalkingThisFrame and (urgentPetalTrip and urgentPetalTrip.stem and urgentPetalTrip.stem.obj
+            or (petalRoute.points and petalRoute.points[petalRoute.index] and petalRoute.points[petalRoute.index].obj))
+            or preciseFarm.target or preciseFarm.standTarget
+        if walkCommandHumanoid ~= humanoid or walkCommandPreciseTarget ~= target
+            or not walkCommandTarget or (walkCommandTarget - flat).Magnitude > 0.25
+            or os.clock() - walkCommandAt > 1 then
+            commandWalk(humanoid,root,flat,not lobTarget and collectibleForGoal(flat) or nil)
+            walkCommandHumanoid = humanoid
+            walkCommandTarget = flat
+            walkCommandPreciseTarget = target
+            walkCommandAt = os.clock()
+        end
+        farmPath = farmPathQueue or { flat }
+        farmPathQueue = nil
+        farmPathAt = os.clock()
         return
     end
-    local now = os.clock()
-    if walkCommandHumanoid == humanoid and walkCommandTarget then
-        if not lobTarget and not preciseRouteLocked and not boostMode then
-            local oldVector = Vector3.new(walkCommandTarget.X - root.Position.X, 0, walkCommandTarget.Z - root.Position.Z)
-            local newVector = Vector3.new(flat.X - root.Position.X, 0, flat.Z - root.Position.Z)
-            local reverses = oldVector.Magnitude > 1 and newVector.Magnitude > 1 and oldVector.Unit:Dot(newVector.Unit) < -0.35
-            if reverses and now - walkCommandAt < 0.45 and (walkCommandTarget - flat).Magnitude > 2 then
-                flat = Vector3.new(walkCommandTarget.X, root.Position.Y, walkCommandTarget.Z)
-            end
-        end
-        -- Keep an unchanged MoveTo running, but issue the next precise shot's
-        -- command immediately even if its center overlaps the previous shot.
-        local preciseTarget = lobTarget or (preciseRouteLocked and (preciseFarm.target or preciseFarm.standTarget))
-        if (not (preciseRouteLocked or lobTarget) or walkCommandPreciseTarget == preciseTarget)
-            and (walkCommandTarget - flat).Magnitude < (boostMode and 0.1 or lobTarget and 0.25 or 1.25) and now - walkCommandAt < 1.5
-            and (not collectible or collectibleWalkConnection~=nil) then
-            if farmPathQueue then
-                farmPath = farmPathQueue
-                farmPathQueue = nil
-            end
-            return
-        end
-    end
-    if farmPathQueue then
-        farmPath = farmPathQueue
-        farmPathQueue = nil
-    else
-        farmPath = { flat }
-    end
-    farmPathAt = os.clock()
-    if not preciseStraight and not travelThisFrame and travelNoclip then
-        setTravelNoclip(false)
-    end
-    commandWalk(humanoid,root,flat,collectible)
-    walkCommandTarget = flat
-    walkCommandHumanoid = humanoid
-    walkCommandAt = now
-    walkCommandPreciseTarget = lobTarget or (preciseRouteLocked and (preciseFarm.target or preciseFarm.standTarget))
+    walkCommandTarget = nil
+    walkCommandPreciseTarget = nil
+    local feetGoal = Vector3.new(pos.X, root.Position.Y - humanoid.HipHeight - root.Size.Y * 0.5, pos.Z)
+    local preciseTarget = preciseRouteLocked and preciseStraight and (preciseFarm.target or preciseFarm.standTarget) or nil
+    pathfindMove(humanoid, root, feetGoal, nil, false, preciseTarget, not lobTarget and collectibleForGoal(feetGoal) or nil)
 end
 
 function routeAroundShots(root, pos)
@@ -4850,60 +4788,18 @@ function steadyMove(humanoid, root, pos, rootHeightTarget)
     local travelPos = rootHeightTarget and Vector3.new(pos.X, root.Position.Y - lift, pos.Z) or pos
     local heightChange = math.abs(travelPos.Y + lift - root.Position.Y)
     if here and there and heightChange <= 1.5 then
-        if travelGoal or (typeof(travelTween) == "Instance") or root.Anchored then
+        if root.Anchored then
             releaseTravel(root)
         end
         walkMove(humanoid, root, pos)
         return
     end
-    travelMove(humanoid, root, travelPos, true)
+    travelMove(humanoid, root, travelPos)
 end
 
 travelThisFrame = false
 travelNoclip = false
-travelTween = nil
-travelGoal = nil
-travelArrive = nil
-travelTweenDriver = nil
-travelRenderBound = false
-useCustomSpeed = true
-customSpeed = 70
-useTweening = true
 smoothMovement = false
-tweenSpeed = 80
-customWalkOverrides = setmetatable({}, { __mode = "k" })
-
-function restoreCustomWalkSpeed()
-    for humanoid, row in pairs(customWalkOverrides) do
-        if humanoid.Parent and math.abs(humanoid.WalkSpeed - row.applied) <= 0.01 then
-            humanoid.WalkSpeed = row.original
-        end
-        customWalkOverrides[humanoid] = nil
-    end
-end
-
-function enforceCustomWalkSpeed(humanoid)
-    if not tokenHubAlive or not useCustomSpeed then return end
-    local character = player.Character
-    humanoid = humanoid or (character and character:FindFirstChildOfClass("Humanoid"))
-    if not humanoid or humanoid.Parent ~= character or humanoid.Health <= 0 then return end
-    local speed = tonumber(customSpeed)
-    if not speed or speed ~= speed then return end
-    speed = math.clamp(speed, 40, 90)
-    local current = humanoid.WalkSpeed
-    if math.abs(current - speed) <= 0.01 then return end
-    local row = customWalkOverrides[humanoid]
-    if not row or math.abs(current - row.applied) > 0.01 then
-        row = { original = current }
-        customWalkOverrides[humanoid] = row
-    end
-    row.applied = speed
-    humanoid.WalkSpeed = speed
-end
-
-tokenHubConnect(RunService.PreSimulation, function()
-    enforceCustomWalkSpeed()
-end)
 
 function repairCharacterCollide(character)
     if not character then
@@ -4950,26 +4846,8 @@ function setTravelNoclip(on)
     travelNoclip = on
 end
 
-function stopTravelRender()
-    if travelRenderBound then
-        pcall(function() RunService:UnbindFromRenderStep("TokenHubGlide") end)
-        travelRenderBound = false
-    end
-    if travelTweenDriver then
-        travelTweenDriver:Destroy()
-        travelTweenDriver = nil
-    end
-end
-
 function dropOntoToy(root)
     clearWalkingRoute()
-    if typeof(travelTween) == "Instance" then
-        travelTween:Cancel()
-    end
-    stopTravelRender()
-    travelTween = nil
-    travelGoal = nil
-    travelArrive = nil
     if root and root.Parent then
         root.Anchored = false
     end
@@ -4986,15 +4864,6 @@ end
 function releaseTravel(root)
     if type(disconnectCollectibleWalk)=="function" then disconnectCollectibleWalk() end
     clearWalkingRoute()
-    if typeof(travelTween) == "Instance" then
-        travelTween:Cancel()
-    end
-    stopTravelRender()
-    travelTween = nil
-    travelGoal = nil
-    travelArrive = nil
-    travelHumanoid = nil
-    travelRoot = nil
     walkCommandTarget = nil
     walkCommandHumanoid = nil
     walkCommandAt = 0
@@ -5038,16 +4907,11 @@ function travelFlat(a, b)
     return math.sqrt(dx * dx + dz * dz)
 end
 
-pcall(function()
-    RunService:UnbindFromRenderStep("TokenHubGlide")
-end)
-
-function travelMove(humanoid, root, pos, forceTween, onArrive, fieldZone)
+function travelMove(humanoid, root, pos, onArrive, fieldZone)
     if humanoid and root then yieldUrgentPetalsForTask(humanoid, root) end
     if not humanoid or not root or not pos or humanoid.Health <= 0 or root.Parent ~= player.Character then
         return
     end
-    if travelRoot and travelRoot ~= root then releaseTravel(root) end
     if boostMode and not hiveClaimTarget then
         local field = selectedFieldName and flowerZones:FindFirstChild(selectedFieldName)
         if not field or not isInsideField(pos, field) then return end
@@ -5071,7 +4935,7 @@ function travelMove(humanoid, root, pos, forceTween, onArrive, fieldZone)
     if flatDist(Vector3.new(guarded.X, root.Position.Y, guarded.Z), Vector3.new(pos.X, root.Position.Y, pos.Z)) > 2 then
         -- travelMove already checked this waypoint. Replanning it in walkMove
         -- doubles the route work and can choose a different first step.
-        if typeof(travelTween) == "Instance" or root.Anchored or travelNoclip then releaseTravel(root) end
+        if root.Anchored or travelNoclip then releaseTravel(root) end
         walkMove(humanoid, root, guarded, true)
         return
     end
@@ -5080,115 +4944,9 @@ function travelMove(humanoid, root, pos, forceTween, onArrive, fieldZone)
     farmPath = { goal }
     farmPathAt = os.clock()
     farmPathQueue = nil
-    if not useTweening then
-        if typeof(travelTween) == "Instance" or root.Anchored or travelNoclip then
-            releaseTravel(root)
-        end
-        pathfindMove(humanoid, root, pos, onArrive, true, nil, nil, fieldZone)
-        travelThisFrame = true
-        return
-    end
+    if root.Anchored or travelNoclip then releaseTravel(root) end
+    pathfindMove(humanoid, root, pos, onArrive, true, nil, nil, fieldZone)
     travelThisFrame = true
-    travelRoot = root
-    travelHumanoid = humanoid
-    -- Always replace the callback, including with nil, so an old hive-arrival
-    -- callback cannot leak into an unrelated travel request.
-    travelArrive = onArrive
-    if typeof(travelTween) == "Instance" and travelGoal and (travelGoal - goal).Magnitude < 3 then
-        root.Anchored = true
-        setTravelNoclip(true)
-        return
-    end
-    if (goal - root.Position).Magnitude <= 1.5 then
-        if typeof(travelTween) == "Instance" then
-            local old = travelTween
-            travelTween = nil
-            old:Cancel()
-        end
-        stopTravelRender()
-        local look = flatLook(root)
-        root.CFrame = CFrame.lookAt(goal, goal + look)
-        local arrive = travelArrive
-        travelArrive = nil
-        travelGoal = nil
-        releaseTravel(root)
-        if arrive then
-            arrive()
-        end
-        return
-    end
-    if typeof(travelTween) == "Instance" then
-        local old = travelTween
-        travelTween = nil
-        travelArrive = nil
-        old:Cancel()
-    end
-    travelArrive = onArrive
-    stopTravelRender()
-    local look = flatLook(root)
-    local duration = math.max((goal - root.Position).Magnitude / math.max(tweenSpeed, 1), 0.03)
-    setTravelNoclip(true)
-    root.AssemblyLinearVelocity = Vector3.zero
-    root.AssemblyAngularVelocity = Vector3.zero
-    root.Anchored = true
-    humanoid.AutoRotate = false
-    travelGoal = goal
-    -- Render the same linear path before the camera samples the character.
-    -- Keep a Tween instance as the completion clock so callers still receive
-    -- the same arrival/cancellation behavior.
-    local goalFrame = CFrame.lookAt(goal, goal + look)
-    local startFrame = root.CFrame
-    local smooth = smoothMovement
-    local tweenInfo = TweenInfo.new(duration, Enum.EasingStyle.Linear, Enum.EasingDirection.Out)
-    local driver = Instance.new("NumberValue")
-    driver.Name = "TokenHubTravelAlpha"
-    driver.Value = 0
-    driver.Parent = root
-    local tween = TweenService:Create(driver, tweenInfo, { Value = 1 })
-    local startedAt = os.clock()
-    local bound = pcall(function()
-        RunService:BindToRenderStep("TokenHubGlide", Enum.RenderPriority.Camera.Value - 1, function()
-            if not useTweening or travelTween ~= tween or not root.Parent or root.Parent ~= player.Character or humanoid.Health <= 0 then return end
-            local alpha = math.clamp((os.clock() - startedAt) / duration, 0, 1)
-            if smooth then
-                local eased = alpha * alpha * (3 - 2 * alpha)
-                alpha += (eased - alpha) * 0.35
-            end
-            root.CFrame = startFrame:Lerp(goalFrame, alpha)
-        end)
-    end)
-    if bound then
-        travelTweenDriver = driver
-        travelRenderBound = true
-    else
-        driver:Destroy()
-        local fallback = smooth and TweenInfo.new(duration, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut) or tweenInfo
-        tween = TweenService:Create(root, fallback, { CFrame = goalFrame })
-    end
-    travelTween = tween
-    tween.Completed:Once(function(state)
-        if travelTween ~= tween then
-            return
-        end
-        travelTween = nil
-        travelGoal = nil
-        if not useTweening or state ~= Enum.PlaybackState.Completed then
-            releaseTravel(root)
-            return
-        end
-        if not root.Parent or root.Parent ~= player.Character or humanoid.Health <= 0 then
-            releaseTravel(root)
-            return
-        end
-        root.CFrame = goalFrame
-        local arrive = travelArrive
-        travelArrive = nil
-        releaseTravel(root)
-        if arrive then
-            arrive()
-        end
-    end)
-    tween:Play()
 end
 
 function ai.walkOnto(humanoid, root, pos)
@@ -6012,30 +5770,6 @@ function preciseMoveSafe(root, pos)
     return step
 end
 
-function preciseTweenRemainingSafe(root, goal)
-    if boostMode and root and goal then
-        return not preciseCrossesDisk(root.Position,goal,boostPreciseHazards(),preciseClearRadius())
-    end
-    if not root or not goal or preciseRouteLocked or (preciseFarm and preciseFarm.taskGoal or currentGoal()) ~= "Precise mark" then
-        return true
-    end
-    local hazards = markHazardPositions(nil)
-    if #hazards == 0 then
-        return true
-    end
-    local radius = preciseClearRadius()
-    local start = Vector3.new(root.Position.X, root.Position.Y, root.Position.Z)
-    local flatGoal = Vector3.new(goal.X, root.Position.Y, goal.Z)
-    if preciseCrossesDisk(start, flatGoal, hazards, radius) then
-        return false
-    end
-    local zone = getSelectedZone()
-    if zone and isInsideField(start, zone) and isInsideField(flatGoal, zone) and not preciseSegmentInside(start, flatGoal) then
-        return false
-    end
-    return true
-end
-
 function precisePollenPercent()
     local stats = player:FindFirstChild("CoreStats")
     local pollenStat = stats and stats:FindFirstChild("Pollen")
@@ -6406,7 +6140,6 @@ function preciseTick(humanoid, root, handoff)
     preciseRouteLocked = true
     preciseStraight = true
     farmPathQueue = route
-    enforceCustomWalkSpeed(humanoid)
     humanoid.AutoRotate = true
     steadyMove(humanoid, root, Vector3.new(dest.X, root.Position.Y, dest.Z), true)
     prepareNextPrecisePath(humanoid, root, target, center, goal)
@@ -6447,7 +6180,6 @@ tokenHubConnect(player.CharacterAdded, function(character)
     hiveMakeCommand = nil
     convertHoldUntil = nil
     convertRemoteAt = nil
-    activeHiveTween = nil
 end)
 
 -- ===================== SESSION STATS =====================
@@ -6818,25 +6550,8 @@ task.spawn(function()
 end)
 
 combatMovingThisFrame = false
-combatMotionAt = 0
-combatHeldHumanoid = nil
-combatWasPlatformStand = nil
-
 function combatReleaseMotion(root)
     if walkingRoute and walkingRoute.owner == "combat" then releaseTravel(root) end
-    if not combatHeldHumanoid then return end
-    if combatHeldHumanoid and combatHeldHumanoid.Parent then
-        combatHeldHumanoid.PlatformStand = combatWasPlatformStand == true
-    end
-    combatHeldHumanoid = nil
-    combatWasPlatformStand = nil
-    combatMotionAt = 0
-    if root and root.Parent then
-        root.Anchored = false
-        root.AssemblyLinearVelocity = Vector3.zero
-        root.AssemblyAngularVelocity = Vector3.zero
-    end
-    setTravelNoclip(false)
 end
 
 function combatCancel(root, reason)
@@ -6858,33 +6573,10 @@ function combatMove(humanoid, root, goal)
         return
     end
     goal = guarded
-    if not useTweening then
-        if combatHeldHumanoid then combatReleaseMotion(root) end
-        local lift = humanoid.HipHeight + root.Size.Y * 0.5
-        travelMove(humanoid, root, goal - Vector3.new(0, lift, 0))
-        if walkingRoute then walkingRoute.owner = "combat" end
-        combatMovingThisFrame = true
-        return
-    end
-    clearWalkingRoute()
-    if typeof(travelTween) == "Instance" or root.Anchored then releaseTravel(root) end
-    if combatHeldHumanoid ~= humanoid then
-        combatReleaseMotion(root)
-        combatHeldHumanoid = humanoid
-        combatWasPlatformStand = humanoid.PlatformStand
-    end
+    local lift = humanoid.HipHeight + root.Size.Y * 0.5
+    travelMove(humanoid, root, goal - Vector3.new(0, lift, 0))
+    if walkingRoute then walkingRoute.owner = "combat" end
     combatMovingThisFrame = true
-    setTravelNoclip(true)
-    humanoid.PlatformStand = true
-    root.Anchored = false
-    root.AssemblyLinearVelocity = Vector3.zero
-    root.AssemblyAngularVelocity = Vector3.zero
-    local now = os.clock()
-    local elapsed = combatMotionAt > 0 and math.clamp(now - combatMotionAt, 0, 0.1) or 1 / 60
-    combatMotionAt = now
-    local offset = goal - root.Position
-    local step = math.min(offset.Magnitude, 80 * elapsed)
-    if step > 0.03 then root.CFrame = CFrame.new(root.Position + offset.Unit * step) end
 end
 
 function combatMonsterPosition(model)
@@ -9735,7 +9427,7 @@ end
 function decisionDetailsText()
     local lines={"Action: "..currentDecision.action,"Selected because: "..currentDecision.reason,
         string.format("Action held %.1fs",os.clock()-currentDecision.changedAt),
-        "Auto farm: "..tostring(autoFarm).." | Boost: "..tostring(boostMode == true).." | Tweening: "..tostring(useTweening),
+        "Auto farm: "..tostring(autoFarm).." | Boost: "..tostring(boostMode == true),
         "Conversion active: "..tostring(convertingHome),
         "Toy task: "..tostring(toyTaskName or "none").." | planter trip: "..tostring(planterPlacementTrip~=nil),
         "Smiley trip: "..tostring(not not triggeredSmileyPause).." | Inspire trip: "..tostring(not not boostInspireTrip),
@@ -9765,8 +9457,7 @@ end
 function cannonDebugText()
     local report = cannonRouteDebug
     local status = not useCannons and "Use Cannons is off"
-        or (useTweening and "Use Tweening is on; cannon routing runs in walking mode")
-        or "Use Cannons enabled in walking mode"
+        or "Use Cannons enabled"
     if forceRedCannonNextField then status ..= "\nOne-shot Red Cannon + glider test armed for the next walking field return." end
     if not report then return status .. "\nWaiting for a field return or other eligible walking trip." end
     local function seconds(value)
@@ -9871,7 +9562,7 @@ ExtrasTab:CreateButton({
             or "Red Cannon + glider test cancelled"
         consoleLog(message)
         if Window and Window.notify then Window.notify(message) end
-        if forceRedCannonNextField and not useTweening and walkingRoute and walkingRoute.fieldZone then
+        if forceRedCannonNextField and walkingRoute and walkingRoute.fieldZone then
             releaseTravel(walkingRoute.root)
         end
     end
@@ -10757,7 +10448,7 @@ function servicePlanters(humanoid, root)
                 return true
             end
             if flatDist(root.Position, pos) > 10 then
-                travelMove(humanoid, root, pos, true)
+                travelMove(humanoid, root, pos)
                 consoleLog("Planter travel | going to owned mature planter")
                 return true
             end
@@ -10840,7 +10531,7 @@ function servicePlanters(humanoid, root)
         humanoid:MoveTo(root.Position)
     end
     if trip.phase == "travel" then
-        travelMove(humanoid, root, center, true, function()
+        travelMove(humanoid, root, center, function()
             if planterPlacementTrip ~= trip or not autoPlanters then return end
             trip.phase = "settle"
             trip.readyAt = os.clock() + 0.5
@@ -11299,7 +10990,7 @@ function serviceQuestNPC(humanoid, root)
             questNPCTravel = nil
             return false
         end
-        travelMove(humanoid, root, targetPos, true)
+        travelMove(humanoid, root, targetPos)
         explainDecision("Quest", "travelling to " .. action.giver .. " for " .. action.phase)
         return true
     end
@@ -11454,53 +11145,6 @@ MovementTab:CreateToggle({
     Callback = function(value)
         smoothMovement = value
         smoothMarkApproach = nil
-    end
-})
-
-MovementTab:CreateToggle({
-    Name = "Use Custom Movespeed",
-    CurrentValue = true,
-    Flag = "UseCustomMovespeed",
-    Callback = function(Value)
-        useCustomSpeed = Value
-        if Value then enforceCustomWalkSpeed() else restoreCustomWalkSpeed() end
-    end
-})
-
-MovementTab:CreateToggle({
-    Name = "Use Tweening",
-    CurrentValue = true,
-    Flag = "UseTweening",
-    Callback = function(Value)
-        useTweening = Value
-        discardPreparedPrecisePath()
-        local _, root = getCharacter()
-        releaseTravel(travelRoot or root)
-    end
-})
-
-MovementTab:CreateSlider({
-    Name = "Movespeed",
-    Range = { 40, 90 },
-    Increment = 1,
-    Suffix = " studs/sec",
-    CurrentValue = 70,
-    Flag = "CustomMovespeed",
-    Callback = function(Value)
-        customSpeed = Value
-        enforceCustomWalkSpeed()
-    end
-})
-
-MovementTab:CreateSlider({
-    Name = "Tween Speed",
-    Range = { 60, 120 },
-    Increment = 1,
-    Suffix = " studs/sec",
-    CurrentValue = 80,
-    Flag = "TweenSpeed",
-    Callback = function(Value)
-        tweenSpeed = Value
     end
 })
 
@@ -12944,7 +12588,7 @@ end
 function holdXflameCamp(humanoid, root)
     if humanoid and root then yieldUrgentPetalsForTask(humanoid, root) end
     if not humanoid or not root or not xflameSpawnFrame or xflameSpawnRoot ~= root then return false end
-    if walkingRoute or travelGoal or typeof(travelTween) == "Instance" or travelNoclip then releaseTravel(root) end
+    if walkingRoute or travelNoclip then releaseTravel(root) end
     clearFace(humanoid)
     xflameCampStatus=string.format("Holding activation position | %.1fs remaining",math.max(0,xflameCampUntil-os.clock()))
     travelThisFrame = true -- Idle cleanup must not release the pinned root.
@@ -13881,7 +13525,7 @@ function drxBuildDashboard(ui)
         drxMake("Frame",{Name="Fill",Size=UDim2.fromScale(0,1),BackgroundColor3=Color3.fromRGB(color.r,color.g,color.b),BorderSizePixel=0},rail)
         petals[i]={text=petals[i],bar=rail.Fill}
     end
-    local dependencies={XflameCampTime5="CampXflame",TweenSpeed="UseTweening",CustomMovespeed="UseCustomMovespeed",CenterXflameAt="CenterForXflame",StandShotAt="StandInPreciseShot",BalloonMinutes="ConvertHiveBalloon"}
+    local dependencies={XflameCampTime5="CampXflame",CenterXflameAt="CenterForXflame",StandShotAt="StandInPreciseShot",BalloonMinutes="ConvertHiveBalloon"}
     local dependent={}
     local paths={}
     local list={}
@@ -15358,7 +15002,7 @@ function serviceBoostInspire(humanoid, root)
                 pcall(function() hiveMakeCommand:FireServer("ToggleHoneyMaking") end)
             end
             convertingHome = false; convertMaking = false; hiveMakeCommand = nil
-            convertHoldUntil = nil; convertRemoteAt = nil; activeHiveTween = nil
+            convertHoldUntil = nil; convertRemoteAt = nil
             petalResumeConversion = false; ai.convertAbort = false; urgentBearRescue = nil
             if magicBeanHeldRoot then releaseTravel(magicBeanHeldRoot); magicBeanHeldRoot = nil end
             combatReleaseMotion(root)
@@ -15713,7 +15357,6 @@ function serviceUrgentBearRescue(humanoid, root)
         hiveMakeCommand = nil
         convertHoldUntil = nil
         convertRemoteAt = nil
-        activeHiveTween = nil
         ai.convertAbort = false
         if magicBeanHeldRoot then releaseTravel(magicBeanHeldRoot); magicBeanHeldRoot = nil end
         combatReleaseMotion(root)
@@ -16313,7 +15956,7 @@ function serviceHighPriorityPetal(humanoid, root)
                     pcall(function() hiveMakeCommand:FireServer("ToggleHoneyMaking") end)
                 end
                 convertingHome = false; convertMaking = false; hiveMakeCommand = nil
-                convertHoldUntil = nil; convertRemoteAt = nil; activeHiveTween = nil
+                convertHoldUntil = nil; convertRemoteAt = nil
                 ai.convertAbort = false
                 urgentBearRescue = nil
                 if magicBeanHeldRoot then releaseTravel(magicBeanHeldRoot); magicBeanHeldRoot = nil end
@@ -17123,7 +16766,7 @@ function claimEmptyHive(humanoid, root)
     local target=hiveClaimTarget
     if flatDist(root.Position,selected.pos)>8 or math.abs(root.Position.Y-selected.pos.Y)>10 then
         target.arrivedAt=nil
-        travelMove(humanoid,root,selected.pos,true)
+        travelMove(humanoid,root,selected.pos)
         explainDecision("Claim hive","travelling to empty hive "..selected.number)
         return true
     end
@@ -17169,10 +16812,9 @@ function startHiveConvert(root)
     clearFace(hiveHumanoid)
     local spawn = hive.SpawnPos.Value
     local hiveRoot = root
-    travelMove(hiveHumanoid, hiveRoot, Vector3.new(spawn.X, spawn.Y, spawn.Z), true, function()
+    travelMove(hiveHumanoid, hiveRoot, Vector3.new(spawn.X, spawn.Y, spawn.Z), function()
         finishHiveArrival(hiveRoot, hiveCommand, hiveRoot.Position, flatLook(hiveRoot), Enum.PlaybackState.Completed)
     end)
-    activeHiveTween = travelTween
     return true
 end
 
@@ -17578,7 +17220,7 @@ function serviceTriggeredSmiley(humanoid, root)
             pcall(function() hiveMakeCommand:FireServer("ToggleHoneyMaking") end)
         end
         convertingHome = false; convertMaking = false; hiveMakeCommand = nil
-        convertHoldUntil = nil; convertRemoteAt = nil; activeHiveTween = nil
+        convertHoldUntil = nil; convertRemoteAt = nil
         petalResumeConversion = false; smileyResumeConversion = false
         urgentBearRescue = nil; ai.convertAbort = false
         if magicBeanHeldRoot then releaseTravel(magicBeanHeldRoot); magicBeanHeldRoot = nil end
@@ -17608,7 +17250,7 @@ function serviceTriggeredSmiley(humanoid, root)
 end
 
 function continueConvert(humanoid, root)
-    if typeof(travelTween) == "Instance" or (walkingRoute and walkingRoute.root == root and walkingRoute.onArrive) then
+    if (walkingRoute and walkingRoute.root == root and walkingRoute.onArrive) then
         travelThisFrame = true
         consoleLog("Converting")
         return
@@ -17730,13 +17372,9 @@ function preciseHoldStand(humanoid, root, target, goal)
     else
         preciseFarm.phase = "approaching"
     end
-    if typeof(travelTween) == "Instance" then
-        releaseTravel(root)
-    end
     preciseRouteLocked = true
     preciseStraight = true
     farmPathQueue = route
-    enforceCustomWalkSpeed(humanoid)
     steadyMove(humanoid, root, Vector3.new(dest.X, root.Position.Y, dest.Z), true)
     if preciseFarm.standSince then
         return string.format("waiting %.1fs", math.max(0, 2.5 - (os.clock() - preciseFarm.standSince)))
@@ -17889,7 +17527,7 @@ function serviceFieldReturn(humanoid, root, zone)
         returnFieldPhase = "travel"
     end
     if returnFieldPhase == "travel" then
-        -- Arrival must not depend exclusively on a tween/path callback.
+        -- Arrival must not depend exclusively on a path callback.
         if isInsideField(root.Position, zone) and flatDist(root.Position, goal) <= 2.5
             and math.abs(root.Position.Y - goal.Y) <= 4 then
             releaseTravel(root)
@@ -17915,18 +17553,16 @@ function serviceFieldReturn(humanoid, root, zone)
             returnFieldReadyAt = os.clock() + 0.5
             humanoid:MoveTo(root.Position)
         end
-        if (useCannons or forceRedCannonNextField or returnFieldTransport.choice or (walkingRoute and walkingRoute.fieldZone == zone))
-            and not useTweening then
+        if useCannons or forceRedCannonNextField or returnFieldTransport.choice or (walkingRoute and walkingRoute.fieldZone == zone) then
             -- Evaluate a launcher before the usual walk can issue a detour or
             -- acquire a different short route during the field return.
-            if travelTween or root.Anchored or travelNoclip then releaseTravel(root) end
+            if root.Anchored or travelNoclip then releaseTravel(root) end
             pathfindMove(humanoid,root,returnFieldTarget,arrived,true,nil,nil,zone)
             travelThisFrame=true
         else
-            travelMove(humanoid, root, returnFieldTarget, true, arrived, zone)
+            travelMove(humanoid, root, returnFieldTarget, arrived, zone)
         end
-        explainDecision("Return to field", useTweening and "tweening to the selected field center"
-            or (walkingRoute and returnFieldTransport.cannonWorker == walkingRoute and "checking or following the cannon route for this trip"
+        explainDecision("Return to field", (walkingRoute and returnFieldTransport.cannonWorker == walkingRoute and "checking or following the cannon route for this trip"
                 or (returnFieldTransport.choice == "cannon" and "finishing the selected cannon route on foot"
                     or "walking to the selected field center")))
         return true
@@ -18255,7 +17891,7 @@ function farmDecision(humanoid, root)
     preciseObservePendingGreen()
     if boostMode then
         local selectedZone = selectedFieldName and flowerZones:FindFirstChild(selectedFieldName)
-        if travelGoal and (not selectedZone or not isInsideField(travelGoal, selectedZone)) then
+        if walkingRoute and (not selectedZone or not isInsideField(walkingRoute.goal, selectedZone)) then
             releaseTravel(root)
         end
         if convertingHome then
@@ -18332,7 +17968,6 @@ function farmDecision(humanoid, root)
     if autoConvert and fullState == true and not bagDue then
         explainDecision("Convert waiting", string.format("bag full from %s; waiting %.1fs", fullSource, math.max(0, (convertWait or 15) - (now - convertFullSince))))
     end
-    enforceCustomWalkSpeed(humanoid)
     if planterLinkStay and (not autoPlanters or not flowerZones:FindFirstChild(planterLinkStay.field)) then
         planterLinkStay = nil
         resetFieldReturn()
@@ -18369,7 +18004,7 @@ function farmDecision(humanoid, root)
         return
     end
     -- An eligible planter task outranks returning to the selected farm field.
-    -- When no planter task is due, finish any return tween, the center settle,
+    -- When no planter task is due, finish the return walk, the center settle,
     -- and the optional sprinkler before normal field farming.
     if returnFieldTarget then
         releaseStandForPriority()
@@ -19155,18 +18790,8 @@ tokenHubConnect(RunService.Heartbeat, function(delta)
     if not travelThisFrame and not preciseWalkingThisFrame and not combatMovingThisFrame
         and not convertingHome and not magicBeanHeldRoot then
         local _, idleRoot = getCharacter()
-        if idleRoot and (travelGoal or typeof(travelTween) == "Instance" or idleRoot.Anchored or travelNoclip) then
+        if idleRoot and (idleRoot.Anchored or travelNoclip) then
             releaseTravel(idleRoot)
-        end
-    end
-    if typeof(travelTween) == "Instance" then
-        local _, tweenRoot = getCharacter()
-        if tweenRoot and travelGoal and typeof(preciseTweenRemainingSafe) == "function" and not preciseTweenRemainingSafe(tweenRoot, travelGoal) then
-            farmPathQueue = nil
-            farmPath = nil
-            releaseTravel(tweenRoot)
-        elseif tweenRoot then
-            tweenRoot.Anchored = true
         end
     end
     if showLobSparkles and os.clock()>=nextLobHighlightAt then
