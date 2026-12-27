@@ -212,6 +212,12 @@ _G.TokenHubCleanup = function()
     if type(setLobSpectating)=="function" then setLobSpectating(false) end
     if type(setParticleColorSpectating)=="function" then setParticleColorSpectating(false) end
     if type(setParticleColorTracking)=="function" then setParticleColorTracking(false) end
+    for _, sample in pairs(warningDiskSamples or {}) do
+        if sample.descendantConnection then sample.descendantConnection:Disconnect() end
+        for _, record in pairs(sample.textLabels or {}) do
+            if record.connection then record.connection:Disconnect() end
+        end
+    end
     if typeof(discardPreparedPrecisePath) == "function" then discardPreparedPrecisePath() end
     if typeof(clearWalkingRoute) == "function" then clearWalkingRoute() end
     if typeof(combatCancel) == "function" then
@@ -232,6 +238,7 @@ _G.TokenHubCleanup = function()
     end
     pcall(function()
         RunService:UnbindFromRenderStep("TokenHubGlide")
+        RunService:UnbindFromRenderStep("DRXQNHHandCursor")
     end)
     pcall(function()
         RunService:Set3dRenderingEnabled(true)
@@ -257,7 +264,7 @@ _G.TokenHubCleanup = function()
         humanoid.PlatformStand = false
         humanoid.AutoRotate = true
     end
-    for _, name in ipairs({ "SmileyPredictionEsp", "PreciseAvoidDebug", "MarkRadiusDebug", "DupedLifeEsp", "TokenLifeEsp", "PreciseShotDebug", "FarmPathDebug", "SpotlightBeamDebug", "FlameHighlightDebug", "LobSparklesDebug", "CannonTrajectoryDebug", "PreciseTimerEsp", "FlameTimerEsp" }) do
+    for _, name in ipairs({ "SmileyPredictionEsp", "PreciseAvoidDebug", "MarkRadiusDebug", "DupedLifeEsp", "TokenLifeEsp", "PreciseShotDebug", "FarmPathDebug", "SpotlightBeamDebug", "FlameHighlightDebug", "LobSparklesDebug", "ShowerHighlightDebug", "CoconutHighlightDebug", "CoconutComboHighlightDebug", "GreenPartHighlightDebug", "CannonTrajectoryDebug", "PreciseTimerEsp", "FlameTimerEsp" }) do
         destroyNamed(workspace, name)
         destroyNamed(workspace.CurrentCamera, name)
     end
@@ -310,6 +317,8 @@ tokenRegistry = {
     ["8173559749"] = "Target Practice",
     ["253828517"]  = "Melody",
     ["1671281844"] = "Beamstorm",
+    ["4889322534"] = "Fuzz Bombs",
+    ["2319100769"] = "Fetch",
 
     ["2319943273"] = "Star Jelly",
     ["1471882621"] = "Royal Jelly",
@@ -329,6 +338,7 @@ tokenRegistry = {
     ["2584584968"] = "Enzymes",
     ["2542899798"] = "Glitter",
     ["4483236276"] = "Bitterberry",
+    ["4483267595"] = "Neonberry",
     ["8277898895"] = "Whirligig",
     ["2863122826"] = "Micro Converter",
     ["2863468407"] = "Field Dice",
@@ -352,6 +362,7 @@ tokenRegistry = {
     ["102919124614648"] = "Bloom Shaker",
     ["5877939956"] = "Smiley",
     ["5877998606"] = "Frog",
+    ["4528414666"] = "Frog",
 
     ["1753904608"] = "Tabby Love",
     ["1874704640"] = "Red Sync",
@@ -359,105 +370,108 @@ tokenRegistry = {
     ["2652364563"] = "Beesmas Cheer",
 
     ["15618108514"] = "Sticker: Elliptical Leaf",
-    ["15618109827"] = "Sticker: Unidentified Variant"
+    ["15618109827"] = "Sticker: Unidentified Variant",
+    ["15460484620"] = "Sticker: Blowing Leaf",
+
+    -- These tracked decals have generic Roblox asset names. Keep them
+    -- distinct so they can be ranked without guessing their token types.
+    ["2305425690"] = "Token 2305425690",
+    ["109523888477729"] = "Token 109523888477729",
+    ["104576490572761"] = "Token 104576490572761",
 }
 
 warnedIds = {}
 
--- ===================== RED HIVE HONEY WEIGHTS =====================
-tokenWeights = {
-    ["Red Boost"] = 5000,
-    ["Focus"] = 5000,
-    ["Inspire"] = 5000,
-    ["Flame"] = 5000,
-    ["Inferno"] = 5000,
-    ["Target Practice"] = 5000,
-    ["Honey Mark"] = 5000,
-    ["Pollen Mark"] = 5000,
-    ["Science Bear Morph"] = 5000,
-    ["Black Bear Morph"] = 5000,
-    ["Brown Bear Morph"] = 5000,
-    ["Panda Bear Morph"] = 5000,
-    ["Polar Bear Morph"] = 5000,
-    ["Melody"] = 5000,
+-- Equal base weights keep fresh configs neutral. Presets are applied explicitly.
+tokenWeights = {}
+for _,name in pairs(tokenRegistry) do tokenWeights[name]=1 end
+redTokenPriorityPreset = {
     ["Baby Love"] = 5000,
+    ["Cobalt Pulse"] = 100,
+    ["Mark Surge"] = 0,
+    ["Pollen Mark"] = 5000,
+    ["Coconut"] = 3400,
+    ["Strawberry"] = 900,
+    ["Whirligig"] = 500,
+    ["Glue"] = 2800,
+    ["Melody"] = 0,
+    ["Enzymes"] = 3200,
+    ["Moon Charm"] = 2000,
+    ["Sticker: Elliptical Leaf"] = 1100,
+    ["Smooth Dice"] = 1400,
+    ["Diamond Egg"] = 3300,
+    ["Glitter"] = 2900,
+    ["Target Practice"] = 0,
+    ["Snowflake"] = 1300,
+    ["Inferno"] = 5000,
+    ["Star Jelly"] = 1200,
     ["Token Link"] = 5000,
-    ["Mark Surge"] = 5000,
-    ["Triangulate"] = 200,
-    ["Mother Bear Token"] = 200,
-
-    ["Rage"] = 30,
-    ["Buzz Bomb Plus"] = 30,
-    ["Buzz Bomb"] = 30,
-    ["Tabby Scratch"] = 30,
-    ["Beamstorm"] = 30,
-    ["White Boost"] = 30,
-    ["Haste"] = 30,
-
-    ["Sticker: Elliptical Leaf"] = 2,
-    ["Sticker: Unidentified Variant"] = 2,
-    ["White Jellybean"] = 2,
-    ["Jellybeans"] = 2,
-    ["Diamond Egg"] = 2,
-    ["Gold Egg"] = 2,
-    ["Star Jelly"] = 2,
-    ["Royal Jelly"] = 2,
-    ["Strawberry"] = 2,
-    ["Pineapple"] = 2,
-    ["Blueberry"] = 2,
-    ["Sunflower Seed"] = 2,
-    ["Gingerbread Bear"] = 2,
-    ["Ticket"] = 2,
-    ["Moon Charm"] = 2,
-    ["Honey Drop"] = 2,
-    ["Gumdrops"] = 2,
-    ["Treat"] = 2,
-    ["Coconut"] = 2,
-    ["Glue"] = 2,
-    ["Enzymes"] = 2,
-    ["Glitter"] = 2,
-    ["Bitterberry"] = 2,
-    ["Whirligig"] = 2,
-    ["Micro Converter"] = 2,
-    ["Field Dice"] = 2,
-    ["Loaded Dice"] = 2,
-    ["Smooth Dice"] = 2,
-    ["Red Balloon"] = 2,
-    ["Honeysuckle"] = 2,
-    ["Bloom Shaker"] = 2,
-    ["Cloud Vial"] = 2,
-    ["Ant Pass"] = 2,
-    ["Robo Pass"] = 2,
-    ["Broken Drive"] = 2,
-    ["Snowflake"] = 2,
-    ["Smiley"] = 2,
-
-    ["Blue Boost"] = 1,
-    ["Blue Sync"] = 1,
-    ["Cobalt Pulse"] = 1,
-    ["Frog"] = 1
+    ["Haste"] = 4800,
+    ["Buzz Bomb"] = 4400,
+    ["Inspire"] = 5000,
+    ["Pineapple"] = 1900,
+    ["Blueberry"] = 3700,
+    ["Broken Drive"] = 3600,
+    ["Ant Pass"] = 4000,
+    ["Panda Bear Morph"] = 5000,
+    ["Tabby Scratch"] = 4200,
+    ["Buzz Bomb Plus"] = 4300,
+    ["Jellybeans"] = 2300,
+    ["Science Bear Morph"] = 5000,
+    ["Robo Pass"] = 1700,
+    ["Mother Bear Token"] = 5000,
+    ["Blue Sync"] = 200,
+    ["Blue Boost"] = 300,
+    ["Honey Mark"] = 5000,
+    ["Treat"] = 600,
+    ["Brown Bear Morph"] = 5000,
+    ["Field Dice"] = 3100,
+    ["White Boost"] = 4100,
+    ["Honey Drop"] = 2500,
+    ["Sticker: Unidentified Variant"] = 1000,
+    ["Loaded Dice"] = 2200,
+    ["Gold Egg"] = 2700,
+    ["Honeysuckle"] = 2400,
+    ["Triangulate"] = 4600,
+    ["Focus"] = 5000,
+    ["Royal Jelly"] = 1600,
+    ["Cloud Vial"] = 3500,
+    ["White Jellybean"] = 400,
+    ["Red Boost"] = 5000,
+    ["Micro Converter"] = 2100,
+    ["Polar Bear Morph"] = 5000,
+    ["Sunflower Seed"] = 800,
+    ["Bitterberry"] = 3900,
+    ["Gumdrops"] = 2600,
+    ["Black Bear Morph"] = 5000,
+    ["Beamstorm"] = 4500,
+    ["Smiley"] = 1500,
+    ["Flame"] = 5000,
+    ["Red Balloon"] = 1800,
+    ["Frog"] = 4700,
+    ["Ticket"] = 700,
+    ["Bloom Shaker"] = 3800,
+    ["Gingerbread Bear"] = 3000,
 }
+for name in pairs(redTokenPriorityPreset) do tokenWeights[name]=1 end
+unknownTokenWeight = 1
+tokenWeights["Bear Morph"] = 1
+redTokenPriorityPreset["Bear Morph"] = redTokenPriorityPreset["Black Bear Morph"]
+tokenWeights.Bomb = 1
+redTokenPriorityPreset.Bomb = redTokenPriorityPreset["Buzz Bomb"]
 
-unknownTokenWeight = 15
-equalFarmTokens = {
-    ["Red Boost"] = true,
-    ["Focus"] = true,
-    ["Inspire"] = true,
-    ["Token Link"] = true,
-    ["Flame"] = true,
-    ["Flame Fuel"] = true,
-    ["Baby Love"] = true,
-    ["Honey Mark"] = true,
-    ["Pollen Mark"] = true,
-    ["Inferno"] = true,
-    ["Science Bear Morph"] = true,
-    ["Black Bear Morph"] = true,
-    ["Brown Bear Morph"] = true,
-    ["Panda Bear Morph"] = true,
-    ["Polar Bear Morph"] = true,
-    ["Mother Bear"] = true,
-    ["Mother Bear Token"] = true
-}
+function isBombPriorityToken(name)
+    return name=="Bomb" or name=="Buzz Bomb" or name=="Buzz Bomb Plus"
+        or name=="Blue Bomb" or name=="Blue Bomb Plus"
+        or name=="Red Bomb" or name=="Red Bomb Plus"
+end
+useDynamicTokenWeights = false
+refreshRules = {}
+tokenDurationOverrides = {}
+refreshRuleTargets = {}
+refreshPickupBorn = setmetatable({}, {__mode="k"})
+observedTokenLifespans = {}
+disabledFieldActions = {}
 honeyMarkNeed = 2
 pollenMarkNeed = 7
 urgentMarkWeight = 12000
@@ -466,21 +480,118 @@ conversionLookPercent = 80
 prioritiseTokenLink = false
 requiredFieldTokens = 1
 actionPriorityEnabled = false
-actionPriorityOrder = { "Precise", "Smiley", "Token Link", "Lobs", "Petals", "Tokens" }
-actionPriority = {
-    Precise = 70,
-    Smiley = 60,
-    ["Token Link"] = 50,
-    Lobs = 45,
-    Petals = 40,
-    Tokens = 30
+simpleActionPriorityOrder = { "Precise", "Smiley", "Token Link", "Petals", "Tokens", "Lobs" }
+actionPriorityOrder = {
+    "Showers", "Early Scorch Lineup", "Triggered Smiley", "Urgent Petals", "Active X-Flame Camp", "Boost Inspire", "Urgent Bear Morph", "Continue Conversion", "Boost Duped Tokens", "Finish Smiley", "Active Combat", "Convert", "Planters", "Combat", "Quests", "Toys", "Return to Field", "X-Flame Camp", "Center for X-Flame", "Planter Token Link", "Stand in Precise Shot at Capacity", "Precise", "Stand in Precise Shot", "Smiley", "Token Link", "Refresh Haste", "Refresh Rage Lob", "Coconut Combo", "Duped Bear Morph", "Petal Refresh", "Petals", "Tokens", "Lobs", "Flames", "Stay in Marks"
 }
+actionPriority = {
+    ["Showers"] = 100,
+    ["Early Scorch Lineup"] = 100,
+    ["Triggered Smiley"] = 99,
+    ["Urgent Petals"] = 98,
+    ["Active X-Flame Camp"] = 97,
+    ["Boost Inspire"] = 96,
+    ["Urgent Bear Morph"] = 95,
+    ["Continue Conversion"] = 95,
+    ["Boost Duped Tokens"] = 94,
+    ["Finish Smiley"] = 93,
+    ["Active Combat"] = 92,
+    ["Convert"] = 91,
+    ["Planters"] = 90,
+    ["Combat"] = 89,
+    ["Quests"] = 88,
+    ["Toys"] = 87,
+    ["Return to Field"] = 86,
+    ["X-Flame Camp"] = 85,
+    ["Center for X-Flame"] = 84,
+    ["Planter Token Link"] = 83,
+    ["Stand in Precise Shot at Capacity"] = 81,
+    ["Precise"] = 70,
+    ["Stand in Precise Shot"] = 65,
+    ["Smiley"] = 60,
+    ["Token Link"] = 50,
+    ["Refresh Haste"] = 49,
+    ["Refresh Rage Lob"] = 48,
+    ["Coconut Combo"] = 44,
+    ["Duped Bear Morph"] = 43,
+    ["Petal Refresh"] = 42,
+    ["Petals"] = 40,
+    ["Tokens"] = 30,
+    ["Lobs"] = 29,
+    ["Flames"] = 20,
+    ["Stay in Marks"] = 10,
+}
+fieldOnlyActions = {
+    ["Stand in Precise Shot"]=true, ["Stand in Precise Shot at Capacity"]=true,
+    Precise=true, Smiley=true, ["Token Link"]=true, Lobs=true, Showers=true, ["Duped Bear Morph"]=true,
+    ["Petal Refresh"]=true, ["Refresh Haste"]=true, ["Refresh Rage Lob"]=true, ["Coconut Combo"]=true,
+    Petals=true, Tokens=true, Flames=true, ["Stay in Marks"]=true,
+    ["Planter Token Link"]=true,
+}
+otherPriorityActions = {
+    ["Continue Conversion"]=true, ["Active Combat"]=true, Convert=true, Planters=true,
+    Combat=true, Quests=true, Toys=true, ["Return to Field"]=true, ["Planter Token Link"]=true,
+}
+defaultActionPriority = table.clone(actionPriority)
+rankedFarmActions = nil
+
+function orderedFieldActions()
+    if not actionPriorityEnabled and not next(refreshRules) then return actionPriorityOrder end
+    if not rankedFarmActions then
+        local entries={}
+        for index,name in ipairs(actionPriorityOrder) do
+            entries[index]={name=name,index=index}
+        end
+        local custom={}
+        for name in pairs(refreshRules) do table.insert(custom,name) end
+        table.sort(custom)
+        for _,name in ipairs(custom) do
+            table.insert(entries,{name=name,index=#entries+1})
+        end
+        table.sort(entries,function(a,b)
+            local weights=actionPriorityEnabled and actionPriority or defaultActionPriority
+            local left=refreshRules[a.name] and refreshRules[a.name].weight or weights[a.name]
+            local right=refreshRules[b.name] and refreshRules[b.name].weight or weights[b.name]
+            if left==right then return a.index<b.index end
+            return left>right
+        end)
+        rankedFarmActions={}
+        for i,entry in ipairs(entries) do rankedFarmActions[i]=entry.name end
+    end
+    return rankedFarmActions
+end
+
+function tokenBuffDuration(name)
+    local override=tokenDurationOverrides[name]
+    if override then return override end
+    if name=="Bear Morph" then name="Black Bear Morph" end
+    if name=="Bomb" then name="Buzz Bomb" end
+    for id,info in pairs(knownBuffs or {}) do
+        if info.name==name or tokenRegistry[tostring(id)]==name then
+            if info.duration then return info.duration end
+        end
+    end
+end
+
+function mergePriorityGroup(order, groupOrder, other)
+    local merged=table.clone(order)
+    local nextIndex=1
+    for index,name in ipairs(order) do
+        if (otherPriorityActions[name]==true)==other then
+            merged[index]=groupOrder[nextIndex]
+            nextIndex+=1
+        end
+    end
+    return merged
+end
 
 function getTokenWeight(name)
     -- Unknown assets use the configured fallback instead of silently becoming
     -- uncollectable. The Unknown Token slider would otherwise have no effect.
-    if not name then return unknownTokenWeight or 15 end
-    return tokenWeights[name] or unknownTokenWeight or 15
+    if not name then return unknownTokenWeight or 1 end
+    if bearMorphType(name) then return tokenWeights["Bear Morph"] end
+    if isBombPriorityToken(name) then return tokenWeights.Bomb end
+    return tokenWeights[name] or unknownTokenWeight or 1
 end
 
 function conversionPriorityWeight(name)
@@ -504,16 +615,11 @@ function conversionPriorityWeight(name)
 end
 
 function tokenChoiceWeight(name)
-    local conversion = conversionPriorityWeight(name)
-    if conversion then
-        return conversion
-    end
-    local equalToken = name and (equalFarmTokens[name] or string.find(name, "Bear Morph", 1, true) ~= nil)
-    if equalToken then
-        if lineupXflameScorch and type(lineupRewardPlan)=="function" and name==lineupRewardPlan() then return 12500 end
-        return 5000
-    end
-    local weight=getTokenWeight(name)+ai.coreTokenWeight(name)
+    local weight=getTokenWeight(name)
+    if weight<=0 or not useDynamicTokenWeights then return weight end
+    local conversion=conversionPriorityWeight(name)
+    if conversion then return conversion end
+    weight+=ai.coreTokenWeight(name)
     if lineupXflameScorch and type(lineupRewardPlan)=="function" and name==lineupRewardPlan() then
         weight=math.max(weight,12500)
     end
@@ -918,10 +1024,11 @@ function scanBuffs()
             if fraction == nil and tile.Parent and tile.Parent:FindFirstChild("BG") then
                 fraction = timerFraction(tile.Parent, icon)
             end
-            local jellyName = autoJellybeans and coloredJellyBeanName(tile) or nil
+            local jellyName = (autoJellybeans or boostMode) and coloredJellyBeanName(tile) or nil
             local directSeconds = jellyName and jellyBeanTimerText(tile) or nil
             if not fraction and not directSeconds then jellyName = nil end
-            local name = jellyName or (info and info.name) or (id and ("Buff " .. tostring(id))) or tile.Name
+            local tokenName=id and tokenRegistry[tostring(id)]
+            local name = jellyName or (info and info.name) or tokenName or (id and ("Buff " .. tostring(id))) or tile.Name
             if id == PETAL_ASSET_ID then
                 local colored = petalNameForColor(petalIconColor(icon) or petalIconColor(tile))
                 name = colored or "Unidentified Petal"
@@ -931,7 +1038,10 @@ function scanBuffs()
             local readAt = now
             -- The 60s fallback converts a colored bean's timer bar to seconds.
             -- Prefer a readable countdown when the game provides one.
-            local duration = jellyName and 60 or (info and info.duration or nil)
+            local groupDuration=tokenName and bearMorphType(tokenName) and tokenDurationOverrides["Bear Morph"]
+                or tokenName and isBombPriorityToken(tokenName) and tokenDurationOverrides.Bomb
+            local duration = jellyName and 60 or tokenDurationOverrides[tokenName or name] or tokenDurationOverrides[name] or groupDuration
+                or (info and info.duration or nil)
             local seconds = (duration and fraction) and (fraction * duration) or nil
             if old and old.id == id and (id ~= PETAL_ASSET_ID or old.name == name) then
                 if not stacks then
@@ -941,7 +1051,7 @@ function scanBuffs()
                     end
                 end
                 local petalRefresh = id == PETAL_ASSET_ID and stacks and old.stacks and stacks > old.stacks
-                if not petalRefresh and fraction and old.fraction and fraction == old.fraction and old.seconds then
+                if not petalRefresh and duration==old.duration and fraction and old.fraction and fraction == old.fraction and old.seconds then
                     seconds = old.seconds
                     readAt = old.readAt or now
                 elseif not fraction and old.fraction then
@@ -1328,6 +1438,7 @@ precisePriority = "Before flames"
 preciseGoal = "Mixed"
 standInShot = true
 standShotAt = 70
+standAtCapacity = true
 standMarkForScorch = true
 AVOID_RADIUS = 2
 SPOIL_RADIUS = 6
@@ -1726,6 +1837,7 @@ function resetPrecise()
     preciseGroup = nil
     mixedRefreshAt = 0
     mixedNeedsRefresh = false
+    scorchNextPreciseGoal = nil
 end
 
 hookPreciseBeams()
@@ -2333,59 +2445,207 @@ end
 showLobSparkles = false
 lobSparkleHighlights = {}
 nextLobHighlightAt = 0
+showShowerHighlights = false
+showerHighlights = {}
+nextShowerHighlightAt = 0
+showCoconutHighlights = false
+showCoconutComboHighlights = false
+coconutHighlights = {}
+coconutComboHighlights = {}
+nextCoconutHighlightAt = 0
+smallShowerDiskLimit = 10
+warningDiskSamples = {}
+warningDiskRecent = {}
+warningDiskSeenCount = 0
+largeWarningDiskRecent = {}
+largeWarningDiskCount = 0
+nextWarningDiskSampleAt = 0
+showGreenPartHighlights = false
+greenPartHighlights = {}
+nextGreenPartHighlightAt = 0
+
 function isLobBall(obj)
     return obj.Name=="Ball" and obj:IsA("BasePart") and obj:IsDescendantOf(particles)
 end
 
+function isWarningDisk(obj)
+    return obj.Name=="WarningDisk" and obj:IsA("BasePart") and obj:IsDescendantOf(particles)
+end
+
+function isShowerWarningDisk(obj)
+    if not isWarningDisk(obj) then return false end
+    local color=obj.Color
+    return math.abs(math.round(color.R*255)-50)<=5 and math.round(color.G*255)>=250
+        and math.abs(math.round(color.B*255)-50)<=5
+        and math.max(obj.Size.X,obj.Size.Y,obj.Size.Z)<=smallShowerDiskLimit
+end
+
+function trackWarningDiskText(label, sample)
+    if not (label:IsA("TextLabel") or label:IsA("TextButton") or label:IsA("TextBox")) then return end
+    sample.textLabels = sample.textLabels or {}
+    if sample.textLabels[label] then return end
+    local record = {path=label:GetFullName(), values={}}
+    sample.textLabels[label] = record
+    sample.textRecords = sample.textRecords or {}
+    table.insert(sample.textRecords, record)
+    local function capture()
+        local value=tostring(label.Text)
+        if record.values[#record.values] ~= value then table.insert(record.values, value) end
+    end
+    capture()
+    record.connection=label:GetPropertyChangedSignal("Text"):Connect(capture)
+end
+
+function sampleLargeWarningDiskDetails(obj, sample)
+    sample.parents = sample.parents or {}
+    local ancestor = obj.Parent
+    while ancestor do
+        local entry = ancestor:GetFullName() .. " [" .. ancestor.ClassName .. "]"
+        if not table.find(sample.parents, entry) then table.insert(sample.parents, entry) end
+        ancestor = ancestor.Parent
+    end
+    sample.attributes = sample.attributes or {}
+    for name, value in pairs(obj:GetAttributes()) do
+        if #sample.attributes >= 20 then break end
+        local entry = name .. "=" .. string.sub(tostring(value), 1, 120)
+        if not table.find(sample.attributes, entry) then table.insert(sample.attributes, entry) end
+    end
+    table.sort(sample.attributes)
+    sample.descendants = sample.descendants or {}
+    for _, item in ipairs(obj:GetDescendants()) do
+        trackWarningDiskText(item, sample)
+        local asset = item:IsA("Sound") and item.SoundId
+            or (item:IsA("Decal") or item:IsA("ParticleEmitter") or item:IsA("Beam") or item:IsA("Trail")) and item.Texture
+        local entry = item:GetFullName() .. " [" .. item.ClassName .. "]" .. (asset and asset ~= "" and " " .. asset or "")
+        if not table.find(sample.descendants, entry) then table.insert(sample.descendants, entry) end
+    end
+end
+
+function sampleWarningDisk(obj, removing)
+    if not isWarningDisk(obj) then return end
+    local size=obj.Size
+    local now=os.clock()
+    local sample=warningDiskSamples[obj]
+    if not sample then
+        sample={firstSize=size,minSize=size,maxSize=size,seenAt=now}
+        warningDiskSamples[obj]=sample
+        warningDiskSeenCount+=1
+        table.insert(warningDiskRecent,1,sample)
+        if #warningDiskRecent>30 then table.remove(warningDiskRecent) end
+    end
+    sample.lastSize=size
+    sample.minSize=Vector3.new(math.min(sample.minSize.X,size.X),math.min(sample.minSize.Y,size.Y),math.min(sample.minSize.Z,size.Z))
+    sample.maxSize=Vector3.new(math.max(sample.maxSize.X,size.X),math.max(sample.maxSize.Y,size.Y),math.max(sample.maxSize.Z,size.Z))
+    sample.color=obj.Color
+    if not sample.largeId and math.max(size.X,size.Y,size.Z)>smallShowerDiskLimit then
+        largeWarningDiskCount += 1
+        sample.largeId = largeWarningDiskCount
+        sample.path = obj:GetFullName()
+        sample.firstPosition = obj.Position
+        sample.firstColor = obj.Color
+        sample.className = obj.ClassName
+        sample.material = obj.Material.Name
+        local angles = obj.Orientation
+        sample.orientation = angles
+        sample.field = "Outside known fields"
+        for _, zone in ipairs(cachedChildren(flowerZones)) do
+            if isInsideField(obj.Position, zone) then sample.field = zone.Name; break end
+        end
+        table.insert(largeWarningDiskRecent, 1, sample)
+        if #largeWarningDiskRecent > 30 then table.remove(largeWarningDiskRecent) end
+        sample.descendantConnection=obj.DescendantAdded:Connect(function(item)
+            trackWarningDiskText(item, sample)
+        end)
+    end
+    if sample.largeId then
+        sample.lastPosition = obj.Position
+        sample.transparency = obj.Transparency
+        if removing or now >= (sample.nextDetailsAt or 0) then
+            sample.nextDetailsAt = now + 0.5
+            sampleLargeWarningDiskDetails(obj, sample)
+        end
+    end
+end
+
+function isGreenTrackedPart(obj)
+    if not obj:IsA("BasePart") or not (obj:IsDescendantOf(particles) or obj:IsDescendantOf(folder)) then return false end
+    local color=obj.Color
+    return color.G>color.R and color.G>color.B and color.G>=100/255
+end
+
 lobBalls = {}
+showerDisks = {}
+greenTrackedParts = {}
 for _,obj in ipairs(particles:GetDescendants()) do
     if isLobBall(obj) then lobBalls[obj]=true end
+    if isWarningDisk(obj) then showerDisks[obj]=true; sampleWarningDisk(obj) end
+    if obj:IsA("BasePart") then greenTrackedParts[obj]=true end
+end
+for _,obj in ipairs(folder:GetDescendants()) do
+    if obj:IsA("BasePart") then greenTrackedParts[obj]=true end
 end
 tokenHubConnect(particles.DescendantRemoving,function(obj)
     lobBalls[obj]=nil
+    if warningDiskSamples[obj] then
+        sampleWarningDisk(obj, true)
+        local sample=warningDiskSamples[obj]
+        sample.removedAt = os.clock()
+        if sample.descendantConnection then sample.descendantConnection:Disconnect(); sample.descendantConnection=nil end
+        for label, record in pairs(sample.textLabels or {}) do
+            if record.connection then record.connection:Disconnect(); record.connection=nil end
+            sample.textLabels[label]=nil
+        end
+        warningDiskSamples[obj] = nil
+    end
+    showerDisks[obj]=nil
+    greenTrackedParts[obj]=nil
+end)
+tokenHubConnect(folder.DescendantRemoving,function(obj)
+    greenTrackedParts[obj]=nil
 end)
 
-function drawLobSparkleHighlights()
-    if not showLobSparkles then
-        local folder = workspace:FindFirstChild("LobSparklesDebug")
+function drawParticleMarkers(enabled,folderName,markers,targets,matches,outlineColor,labelColor,displayName,markerSize)
+    if not enabled then
+        local folder = workspace:FindFirstChild(folderName)
         if folder then folder:Destroy() end
-        table.clear(lobSparkleHighlights)
+        table.clear(markers)
         return
     end
-    nextLobHighlightAt = os.clock()+0.05
+    local character=player.Character
+    local root=character and character:FindFirstChild("HumanoidRootPart")
 
     local seen, ordered = {}, {}
-    for obj in pairs(lobBalls) do
-        if isLobBall(obj) then
+    for obj in pairs(targets) do
+        if matches(obj) then
             seen[obj]=true
             table.insert(ordered,obj)
         end
     end
-    for obj, marker in pairs(lobSparkleHighlights) do
-        if not seen[obj] or not obj:IsDescendantOf(particles) or not marker.Parent then
+    for obj, marker in pairs(markers) do
+        if not seen[obj] or not marker.Parent then
             marker:Destroy()
-            lobSparkleHighlights[obj] = nil
+            markers[obj] = nil
         end
     end
     if not next(seen) then return end
-    local folder = workspace:FindFirstChild("LobSparklesDebug")
+    local folder = workspace:FindFirstChild(folderName)
     if not folder then
         folder = Instance.new("Folder")
-        folder.Name = "LobSparklesDebug"
+        folder.Name = folderName
         folder.Parent = workspace
     end
     local stacks={}
     for _, obj in ipairs(ordered) do
-        if not obj:IsDescendantOf(particles) then continue end
+        if not matches(obj) then continue end
         local position=obj.Position
         local slot=string.format("%d,%d,%d",math.round(position.X),math.round(position.Y),math.round(position.Z))
         local row=stacks[slot] or 0
         stacks[slot]=row+1
-        local marker=lobSparkleHighlights[obj]
+        local marker=markers[obj]
         if not marker then
             marker=Instance.new("Part")
-            marker.Name="LobMarker"
-            marker.Size=Vector3.new(5,5,5)
+            marker.Name="ParticleMarker"
+            marker.Size=markerSize or Vector3.new(5,5,5)
             marker.Anchored=true
             marker.CanCollide=false
             marker.CanTouch=false
@@ -2394,13 +2654,13 @@ function drawLobSparkleHighlights()
             marker.Transparency=1
             local box=Instance.new("SelectionBox")
             box.Adornee=marker
-            box.Color3=Color3.fromRGB(255,190,40)
+            box.Color3=outlineColor
             box.SurfaceColor3=box.Color3
             box.SurfaceTransparency=0.85
             box.LineThickness=0.05
             box.Parent=marker
             local tag=Instance.new("BillboardGui")
-            tag.Name="LobNameTag"
+            tag.Name="NameTag"
             tag.Size=UDim2.fromOffset(180,24)
             tag.AlwaysOnTop=true
             tag.Adornee=marker
@@ -2409,27 +2669,85 @@ function drawLobSparkleHighlights()
             label.Size=UDim2.fromScale(1,1)
             label.BackgroundTransparency=1
             label.Text=obj.Name
-            label.TextColor3=Color3.fromRGB(255,205,115)
+            label.TextColor3=labelColor
             label.TextStrokeTransparency=0.15
             label.Font=Enum.Font.SourceSansBold
             label.TextSize=18
             label.Parent=tag
             marker.Parent=folder
-            lobSparkleHighlights[obj] = marker
+            markers[obj] = marker
         end
         marker.Position=position
-        marker.LobNameTag.StudsOffsetWorldSpace=Vector3.new(0,3+row*0.8,0)
+        marker.NameTag.StudsOffsetWorldSpace=Vector3.new(0,(markerSize and markerSize.Y/2+0.5 or 3)+row*0.8,0)
+        local name=displayName or obj.Name
+        marker.NameTag.TextLabel.Text=displayName and name
+            or (root and string.format("%s / %+.1f Y",name,position.Y-root.Position.Y) or name)
     end
 end
 
+function drawLobSparkleHighlights()
+    nextLobHighlightAt=os.clock()+0.05
+    drawParticleMarkers(showLobSparkles,"LobSparklesDebug",lobSparkleHighlights,lobBalls,isLobBall,
+        Color3.fromRGB(255,190,40),Color3.fromRGB(255,205,115))
+end
+
+function drawShowerHighlights()
+    nextShowerHighlightAt=os.clock()+0.05
+    drawParticleMarkers(showShowerHighlights,"ShowerHighlightDebug",showerHighlights,showerDisks,isShowerWarningDisk,
+        Color3.fromRGB(50,255,50),Color3.fromRGB(155,255,155),"Showers")
+end
+
+function coconutWarningDiskKind(obj)
+    if not isWarningDisk(obj) then return nil end
+    local size=obj.Size
+    if math.abs(size.X-23.4)>1 or math.abs(size.Z-23.4)>1 then return nil end
+    local color=obj.Color
+    local r,g,b=math.round(color.R*255),math.round(color.G*255),math.round(color.B*255)
+    if math.abs(r-135)<=5 and g>=250 and math.abs(b-99)<=5 then return "combo" end
+    if math.abs(r-50)>5 or g<250 or math.abs(b-50)>5 then return nil end
+    for other in pairs(showerDisks) do
+        if other~=obj and isWarningDisk(other) and math.abs(other.Size.X-11.7)<=1
+            and math.abs(other.Size.Z-11.7)<=1 and math.abs(other.Position.X-obj.Position.X)<=1
+            and math.abs(other.Position.Z-obj.Position.Z)<=1 and math.abs(other.Position.Y-obj.Position.Y)<=2 then
+            local c=other.Color
+            if math.round(c.B*255)>=245 and math.round(c.R*255)<=10 and math.abs(math.round(c.G*255)-78)<=5 then
+                return "combo"
+            end
+        end
+    end
+    return "coconut"
+end
+
+function drawCoconutHighlights()
+    nextCoconutHighlightAt=os.clock()+0.05
+    drawParticleMarkers(showCoconutHighlights,"CoconutHighlightDebug",coconutHighlights,showerDisks,
+        function(obj) return coconutWarningDiskKind(obj)=="coconut" end,
+        Color3.fromRGB(255,185,75),Color3.fromRGB(255,220,150),"Coconut",Vector3.new(14.625,14.625,14.625))
+    drawParticleMarkers(showCoconutComboHighlights,"CoconutComboHighlightDebug",coconutComboHighlights,showerDisks,
+        function(obj) return coconutWarningDiskKind(obj)=="combo" end,
+        Color3.fromRGB(60,220,255),Color3.fromRGB(170,245,255),"Coconut Combo",Vector3.new(14.625,14.625,14.625))
+end
+
+function drawGreenPartHighlights()
+    nextGreenPartHighlightAt=os.clock()+0.05
+    drawParticleMarkers(showGreenPartHighlights,"GreenPartHighlightDebug",greenPartHighlights,greenTrackedParts,isGreenTrackedPart,
+        Color3.fromRGB(50,255,50),Color3.fromRGB(195,255,195))
+end
+
 tokenHubConnect(particles.DescendantAdded,function(obj)
+    if obj:IsA("BasePart") then greenTrackedParts[obj]=true end
+    if isWarningDisk(obj) then showerDisks[obj]=true; sampleWarningDisk(obj) end
     if not isLobBall(obj) then return end
     lobBalls[obj]=true
+    refreshPickupBorn[obj]=os.clock()
     if showLobSparkles then
         task.defer(function()
             if tokenHubAlive and showLobSparkles then drawLobSparkleHighlights() end
         end)
     end
+end)
+tokenHubConnect(folder.DescendantAdded,function(obj)
+    if obj:IsA("BasePart") then greenTrackedParts[obj]=true end
 end)
 
 function drawFarmPath()
@@ -2768,8 +3086,7 @@ end
 
 function lineupCrosshairGoal(phase)
     if not lineupXflameScorch then return nil end
-    local campBudget = campXflame and abilityCount(2594637519) == 25 and scorchIsUp() and (xflameCampTime or 0) or 0
-    if not lineupPrecisionSafe() or precisionSeconds() <= 20 + campBudget then
+    if not lineupPrecisionSafe() then
         lineupStatus = "refreshing Precision before lineup (need x10 and over 20s)"
         return "All three"
     end
@@ -2778,18 +3095,6 @@ function lineupCrosshairGoal(phase)
         return "All three"
     end
     local marks = preciseMarksOnField()
-    if phase == "active" then
-        if marks < (preciseMarkTarget or 4) then
-            lineupStatus="building precise marks during Scorch before reward steering"
-            return "Precise mark"
-        end
-        if lineupRewardPlan()=="Focus" then
-            lineupStatus="Precision/marks safe; activating crosshairs for Focus to build X-Flame"
-            return "All three"
-        end
-        lineupStatus=marks>5 and "mark reserve full during Scorch" or "maintaining precise marks during Scorch"
-        return marks>5 and "All three" or "Precise mark"
-    end
     if marks < (preciseMarkTarget or 4) then
         lineupStatus = "building the precise mark reserve before lineup"
         return "Precise mark"
@@ -2803,9 +3108,18 @@ function lineupCrosshairGoal(phase)
 end
 
 function markCrosshairGoal()
-    -- Scorching Star at 20/30 refreshes Precision once, then only precise marks until it starts.
-    -- During Scorching Star, precise marks until more than 5 are down. Under 20 seconds of Precision hits all three.
     local phase = scorchMarkPhase()
+    if phase == "active" then
+        scorchPrepRefresh = "idle"
+        if preciseFarm and preciseFarm.taskGoal then return preciseFarm.taskGoal end
+        -- Keep the roll while searching for a target. Consume it when a task locks on.
+        if not scorchNextPreciseGoal then
+            scorchNextPreciseGoal = math.random(100) <= 60 and "All three" or "Precise mark"
+        end
+        if lineupXflameScorch then lineupStatus = "Active Scorch: 60% All Three, 40% Precise Mark" end
+        return scorchNextPreciseGoal
+    end
+    scorchNextPreciseGoal = nil
     if phase == "charging" then
         if scorchPrepRefresh ~= "done" then
             scorchPrepRefresh = "needed"
@@ -2827,12 +3141,6 @@ function markCrosshairGoal()
     end
     if precisionRefresh then
         return "All three"
-    end
-    if phase == "active" then
-        if preciseMarksOnField() > 5 then
-            return "All three"
-        end
-        return "Precise mark"
     end
     if phase == "charging" then
         return "Precise mark"
@@ -5903,6 +6211,20 @@ function preciseFinishTask(target, goal, group)
 end
 
 function preciseContinueAfterTask(humanoid, root)
+    if not boostMode and farmPrecise and precisePollenPercent()>=95 and preciseFarm.postTaskReady then
+        return true
+    end
+    if showerWaitingForTask then return false end
+    if not boostMode and preciseFarm.postTaskReady then
+        for _,name in ipairs(orderedFieldActions()) do
+            if name=="Precise" then break end
+            if not disabledFieldActions[name] and (
+                (name=="Stand in Precise Shot at Capacity" and standAtCapacity and preciseBagReady())
+                or (name=="Stand in Precise Shot" and standInShot)) then
+                return true
+            end
+        end
+    end
     if preciseSelect(root, currentGoal(), nil, nil) then
         preciseFarm.postTaskReady = false
         preciseFarm.phase = "selecting"
@@ -6017,6 +6339,7 @@ function preciseTick(humanoid, root, handoff)
         preciseFarm.taskWaitSince = nil
         if not preciseFarm.taskGoal then
             preciseFarm.taskGoal = goal
+            scorchNextPreciseGoal = nil
             preciseFarm.taskGroup = crosshairGroupOf[target]
             preciseFarm.taskSeed = target
             preciseFarm.taskWaitSince = nil
@@ -7638,7 +7961,9 @@ function drxReleasePointer(button)
     local ui = DRXQNHUI
     if not ui.pointerOwner or (button and ui.pointerOwner ~= button) then return end
     if ui.highlight then ui.highlight.Visible=false end
-    if ui.mouse.Icon == ui.pointerIcon then ui.mouse.Icon = ui.previousIcon end
+    if ui.handCursor then ui.handCursor.Visible=false end
+    if ui.previousMouseEnabled~=nil then UserInputService.MouseIconEnabled=ui.previousMouseEnabled end
+    ui.previousMouseEnabled=nil
     ui.pointerOwner = nil
 end
 
@@ -7668,9 +7993,14 @@ function drxBindPointer(button)
     end)
     button.MouseEnter:Connect(function()
         if not ui.gui.Enabled or not button.Active then return end
-        if not ui.pointerOwner then ui.previousIcon = ui.mouse.Icon end
+        if not ui.pointerOwner then ui.previousMouseEnabled=UserInputService.MouseIconEnabled end
         ui.pointerOwner = button
-        ui.mouse.Icon = ui.pointerIcon
+        if ui.handCursor then
+            UserInputService.MouseIconEnabled=false
+            local pos=UserInputService:GetMouseLocation()
+            ui.handCursor.Position=UDim2.fromOffset(pos.X-5,pos.Y)
+            ui.handCursor.Visible=true
+        end
     end)
     button.MouseLeave:Connect(function() drxReleasePointer(button) end)
     button.Destroying:Connect(function() drxReleasePointer(button) end)
@@ -7908,7 +8238,8 @@ function drxCreateToggle(tab, settings)
     local control = { Value = settings.CurrentValue == true, Flag = settings.Flag or settings.Name, Callback = settings.Callback, track = track, knob = knob }
     function control:Set(value) drxSetToggle(control, value, true) end
     control.displayName = settings.Name
-    DRXQNHUI.flags[control.Flag] = control
+    control.Item=item
+    if settings.Transient then control.Flag=nil else DRXQNHUI.flags[control.Flag]=control end
     drxSetToggle(control, control.Value, false)
     local labelHit = drxMake("TextButton", {
         Text = "", BackgroundTransparency = 1, Size = UDim2.new(1, -57, 1, 0)
@@ -7927,7 +8258,7 @@ function drxSetSlider(control, value, fireCallback)
     local step = math.max(tonumber(control.Increment) or 1, 0.000001)
     value = math.clamp(low + math.floor((value - low) / step + 0.5) * step, low, high)
     control.Value = value
-    control.valueLabel.Text = tostring(value) .. tostring(control.Suffix or "")
+    control.valueLabel.Text = (control.numericBox and "" or tostring(control.Prefix or "")) .. tostring(value) .. (control.numericBox and "" or tostring(control.Suffix or ""))
     control.visualFraction = high == low and 0 or (value - low) / (high - low)
     control.fill.Size = UDim2.new(control.visualFraction, 0, 1, 0)
     if control.thumb then control.thumb.Position = UDim2.new(control.visualFraction, 0, 0.5, 0) end
@@ -7944,11 +8275,22 @@ function drxFinishSlider()
 end
 
 function drxCreateSlider(tab, settings)
-    local item = drxAddControl(tab, settings.Name, 64)
-    drxText(item, settings.Name, 15, UDim2.fromOffset(12, 2), UDim2.new(1, -115, 0, 27))
-    local valueLabel = drxText(item, "", 14, UDim2.new(1, -105, 0, 2), UDim2.fromOffset(92, 27), Enum.TextXAlignment.Right)
+    local compact=settings.Compact or (tab==FarmTab and tab.currentSection and tab.currentSection.group=="Advanced")
+    local item=drxAddControl(tab,settings.Name,compact and 32 or 64)
+    local label=drxText(item,settings.Name,compact and 13 or 15,
+        compact and UDim2.fromOffset(8,0) or UDim2.fromOffset(12,2),
+        compact and UDim2.new(0.44,-9,1,0) or UDim2.new(1,-115,0,27))
+    if compact then label.TextWrapped=false; label.TextTruncate=Enum.TextTruncate.AtEnd end
+    local right=settings.DurationToken and 61 or 7
+    local valueLabel=compact and drxMake("TextBox",{
+        Size=UDim2.fromOffset(48,24), Position=UDim2.new(1,-right-48,0,4), ClearTextOnFocus=false,
+        BackgroundColor3=drxTheme.section, BorderSizePixel=0, FontFace=drxTheme.bodyFont,
+        TextSize=13, TextColor3=drxTheme.text,
+    },item) or drxText(item,"",14,UDim2.new(1,-105,0,2),UDim2.fromOffset(92,27),Enum.TextXAlignment.Right)
+    if compact then drxRound(valueLabel) end
     local track = drxMake("TextButton", {
-        Size = UDim2.new(1, -24, 0, 12), Position = UDim2.fromOffset(12, 41),
+        Size=compact and UDim2.new(0.56,-right-55,0,8) or UDim2.new(1,-24,0,12),
+        Position=compact and UDim2.new(0.44,0,0,12) or UDim2.fromOffset(12,41),
         BackgroundColor3 = drxTheme.section, BorderSizePixel = 0,
         Text = "", AutoButtonColor = false
     }, item)
@@ -7957,11 +8299,44 @@ function drxCreateSlider(tab, settings)
     drxRound(fill, UDim.new(1, 0))
     local thumb = drxMake("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0, 0, 0.5, 0), Size = UDim2.fromOffset(16, 16), BackgroundColor3 = drxTheme.text, BorderSizePixel = 0, ZIndex = 3 }, track)
     drxRound(thumb, UDim.new(1, 0))
-    local control = { Range = settings.Range or { 0, 100 }, Increment = settings.Increment or 1, Suffix = settings.Suffix, Flag = settings.Flag or settings.Name, Callback = settings.Callback, valueLabel = valueLabel, fill = fill, thumb = thumb }
+    local control = { Range = settings.Range or { 0, 100 }, Increment = settings.Increment or 1, Prefix = settings.Prefix, Suffix = settings.Suffix, Flag = settings.Flag or settings.Name, Callback = settings.Callback, valueLabel = valueLabel, fill = fill, thumb = thumb }
     function control:Set(value) drxSetSlider(control, value, true) end
     control.displayName = settings.Name
-    DRXQNHUI.flags[control.Flag] = control
+    control.Item=item
+    if settings.Transient then control.Flag=nil else DRXQNHUI.flags[control.Flag]=control end
+    control.numericBox=compact
     drxSetSlider(control, settings.CurrentValue, false)
+    if compact then
+        drxListen(valueLabel.FocusLost,function()
+            local value=tonumber(valueLabel.Text)
+            if value and math.abs(value)<math.huge then control:Set(value)
+            else valueLabel.Text=tostring(control.Value) end
+        end)
+    end
+    if settings.DurationToken then
+        local token=settings.DurationToken
+        local box=drxMake("TextBox",{
+            Size=UDim2.fromOffset(48,24), Position=UDim2.new(1,-55,0,4), ClearTextOnFocus=false,
+            BackgroundColor3=drxTheme.section, BorderSizePixel=0, FontFace=drxTheme.bodyFont,
+            TextSize=13, TextColor3=drxTheme.text, PlaceholderText="sec",
+            Text=tostring(tokenBuffDuration(token) or ""),
+        },item)
+        drxRound(box)
+        local flag="TokenDuration:"..token
+        local durationControl={}
+        function durationControl:Set(value)
+            local number=tonumber(value)
+            tokenDurationOverrides[token]=(number and number>0 and number<=3600) and number or nil
+            box.Text=tostring(tokenBuffDuration(token) or "")
+            drxTrackValue(flag,tokenDurationOverrides[token] or "")
+        end
+        DRXQNHUI.flags[flag]=durationControl
+        drxListen(box.FocusLost,function()
+            local value=tonumber(box.Text)
+            if box.Text=="" or (value and value>0 and value<=3600) then durationControl:Set(box.Text)
+            else box.Text=tostring(tokenBuffDuration(token) or "") end
+        end)
+    end
     local bubble
     drxListen(track.MouseEnter,function() drxAnimate(thumb,{Size=UDim2.fromOffset(20,20)},0.13) end)
     drxListen(track.MouseLeave,function() if not bubble then drxAnimate(thumb,{Size=UDim2.fromOffset(16,16)},0.13) end end)
@@ -7972,6 +8347,7 @@ function drxCreateSlider(tab, settings)
         local step = math.max(tonumber(control.Increment) or 1, 0.000001)
         local rounded = math.clamp(control.Range[1] + math.floor((rawValue - control.Range[1]) / step + 0.5) * step, control.Range[1], control.Range[2])
         if control.Value ~= rounded then control:Set(rawValue) end
+        if compact then return end
         if not bubble then
             bubble = drxText(item,"",13,UDim2.fromOffset(0,0),UDim2.fromOffset(96,23),Enum.TextXAlignment.Center)
             bubble.BackgroundTransparency = 0
@@ -8132,7 +8508,8 @@ function drxCreateDropdown(tab, settings)
         drxSetDropdown(self, retained, false)
     end
     control.displayName = settings.Name
-    DRXQNHUI.flags[control.Flag] = control
+    control.Item=item
+    if settings.Transient then control.Flag=nil else DRXQNHUI.flags[control.Flag]=control end
     drxListen(head.MouseButton1Click, function()
         optionsFrame.Visible = not optionsFrame.Visible
         if optionsFrame.Visible then drxReveal(optionsFrame) end
@@ -8353,8 +8730,9 @@ drxSubsectionGroups = {
     Toys = { Toys = "Toys", Dispensers = "Toys" },
     Farming = { Autofarm = "Field", Boosting = "Field", Convert = "Convert",
         ["Duped Tokens"] = "Tokens", ["Smiley Triggers"] = "Tokens", Filters = "Tokens",
-        ["Field Actions"] = "Priorities", ["Token Priorities"] = "Priorities",
-        ["Dynamic Priorities"] = "Advanced", ["Ability Tokens"] = "Advanced", ["Loot Tokens"] = "Advanced" },
+        ["Field Actions"] = "Priorities", ["Other Actions"] = "Priorities", ["Token Priorities"] = "Priorities",
+        ["Other Action Weights"] = "Advanced", ["Refresh Rules"] = "Advanced",
+        ["Dynamic Priorities"] = "Advanced", ["Ability Tokens"] = "Advanced", ["Loot Tokens"] = "Advanced", ["Other Token Weights"] = "Advanced" },
     Visuals = { ["Field Overlays"] = "Debug" },
     Stats = { ["Stat Calculator"] = "Calculator", ["Stat Results"] = "Calculator", ["Honey Optimiser"] = "Optimiser" },
     Quests = { ["Active Quests"] = "Progress", ["Quest Settings"] = "Settings",
@@ -8576,14 +8954,41 @@ function drxBuildSearch(ui)
 end
 
 function DRXQNHUI:CreateWindow(settings)
-    self.mouse = player:GetMouse()
-    self.pointerIcon = "rbxasset://SystemCursors/PointingHand"
     self.folder = (settings.ConfigurationSaving and settings.ConfigurationSaving.FolderName) or "TokenHub"
     self.path = self.folder .. "/" .. ((settings.ConfigurationSaving and settings.ConfigurationSaving.FileName) or "Settings") .. ".json"
     for _, parent in ipairs({ player:FindFirstChild("PlayerGui"), game:GetService("CoreGui") }) do
         if parent then pcall(function() local old = parent:FindFirstChild("DRXQNHUI"); if old then old:Destroy() end end) end
     end
     self.gui = drxMake("ScreenGui", { Name = "DRXQNHUI", ResetOnSpawn = false, IgnoreGuiInset = true, DisplayOrder = 300, ZIndexBehavior = Enum.ZIndexBehavior.Sibling }, nil)
+    self.handCursor=drxMake("Frame",{
+        Name="HandCursor", Size=UDim2.fromOffset(19,24), BackgroundTransparency=1, Visible=false, ZIndex=90,
+    },self.gui)
+    local function handPiece(x,y,w,h,fill)
+        drxMake("Frame",{Position=UDim2.fromOffset(x,y),Size=UDim2.fromOffset(w,h),
+            BackgroundColor3=fill and Color3.new(1,1,1) or Color3.fromRGB(24,24,24),
+            BorderSizePixel=0,ZIndex=fill and 92 or 91},self.handCursor)
+    end
+    for _,piece in ipairs({{4,0,5,15},{8,8,8,10},{12,10,6,10},{1,10,6,7},{3,15,14,6},{6,20,10,3}}) do
+        handPiece(piece[1],piece[2],piece[3],piece[4],false)
+        handPiece(piece[1]+1,piece[2]+1,piece[3]-2,piece[4]-2,true)
+    end
+    RunService:BindToRenderStep("DRXQNHHandCursor",Enum.RenderPriority.Last.Value,function()
+        local button=self.pointerOwner
+        if not button then return end
+        local parent=button
+        while parent and parent~=self.gui do
+            if parent:IsA("GuiObject") and not parent.Visible then break end
+            parent=parent.Parent
+        end
+        if parent~=self.gui or not self.gui.Enabled then drxReleasePointer(); return end
+        local pos=UserInputService:GetMouseLocation()
+        if not self.gui.IgnoreGuiInset then pos-=game:GetService("GuiService"):GetGuiInset() end
+        self.handCursor.Position=UDim2.fromOffset(pos.X-5,pos.Y)
+        if self.highlight then
+            self.highlight.Visible=drxQuality()==3
+            if self.highlight.Visible then self.highlight.Position=UDim2.fromOffset(pos.X,pos.Y) end
+        end
+    end)
     local guiParent
     if typeof(gethui) == "function" then pcall(function() guiParent = gethui() end) end
     guiParent = guiParent or game:GetService("CoreGui")
@@ -8836,7 +9241,14 @@ function DRXQNHUI:LoadConfiguration()
         end
     end)
     if type(self.flagValues) ~= "table" then self.flagValues = {} end
-    for flag, value in pairs(self.flagValues or {}) do
+    -- Action priorities start from the six legacy defaults on each run.
+    self.flagValues.EnableActionPriority = nil
+    self.flagValues.DisabledFieldActions = nil
+    self.flagValues.FieldRefreshRules = nil
+    for _, name in ipairs(actionPriorityOrder) do
+        self.flagValues["Action" .. string.gsub(name, "%W", "")] = nil
+    end
+    for flag, value in pairs(self.flagValues) do
         local control = self.flags[flag]
         if control then pcall(function() control:Set(value) end) end
     end
@@ -9450,7 +9862,7 @@ function decisionDetailsText()
             table.insert(lines,string.format("  %s: %d / %d = %s",name,value,rule.stacks or 1,value>=(rule.stacks or 1) and "met" or "waiting"))
         end
     end
-    table.insert(lines,"Priority: hive > Boost crosshair safety > early Scorch lineup > Smiley > urgent camp petals > X-Flame camp > Boost Inspire > bear rescue > conversion/external tasks > field gathering")
+    table.insert(lines,"Field action order: "..table.concat(orderedFieldActions()," > "))
     table.insert(lines,"Readouts show observed inputs and rule outcomes; eligibility does not guarantee an available safe target.")
     return table.concat(lines,"\n")
 end
@@ -9503,21 +9915,26 @@ function lineupDetailsText()
     local budget=20+(campXflame and (xflameCampTime or 0) or 0)
     local start=lineupScorchStartTime()
     local reward=lineupRewardPlan()
+    local planner = not lineupXflameScorch and "Disabled — enable Lineup X-Flame With Scorch to run the planner"
+        or lineupStatus or "Waiting for ability readings and the next lineup decision"
     local lines={"Lineup enabled: "..tostring(lineupXflameScorch).." | auto Scorch: "..tostring(autoScorch),
-        "Planner: "..tostring(lineupStatus or "waiting for ability readings"),
+        "Planner: "..planner,
         "X-Flame: "..tostring(x or "cooldown/unavailable").." / 25 | Scorch: "..tostring(sc or "active/cooldown/unavailable").." / 30",
         string.format("Precision: x%d, %.1fs | preparation requires x10 and > %.1fs",precision,seconds,budget),
         string.format("Marks: %d / %d required",marks,preciseMarkTarget or 4),
         "Reward preference: "..tostring(reward or "none; protect Precision and marks"),
         "Focus comes from activated crosshairs; Red Boost from unactivated crosshairs.",
-        "During active Scorch, Focus is preferred while X-Flame needs charge.",
+        "During active Scorch, Precise uses 60% All Three and 40% Precise Mark.",
         "Before Scorch, relative counter progress selects Focus or Red Boost after preparation.",
         start and string.format("Scorch age: %.2fs | X-Flame target: 1–5s",os.clock()-start) or "Scorch start: not active/readable",
         "Opening-window reservation: "..tostring(lineupWindowPending),
         "Camp: "..tostring(xflameCampStatus or "waiting")}
     if lineupObservedDelay then table.insert(lines,string.format("Last observed X-Flame delay: %.2fs",lineupObservedDelay)) end
     local _,root=getCharacter()
-    if root then table.insert(lines,"Selected-field gate: "..tostring(isInsideField(root.Position,getSelectedZone())) ) end
+    if root then
+        local zone=getSelectedZone()
+        if zone then table.insert(lines,"Selected-field gate: "..tostring(isInsideField(root.Position,zone)) ) end
+    end
     return table.concat(lines,"\n")
 end
 
@@ -9893,6 +10310,71 @@ function unknownCollectiblesText(full)
     return table.concat(lines,"\n")
 end
 
+function warningDiskSizeText(full)
+    local lines={string.format("Max shower disk size: %.0f studs on every axis",smallShowerDiskLimit),
+        string.format("%d WarningDisks observed; latest %d shown",warningDiskSeenCount,full and #warningDiskRecent or math.min(8,#warningDiskRecent))}
+    if #warningDiskRecent==0 then table.insert(lines,"Waiting for Workspace.Particles.WarningDisk") end
+    for i=1,(full and #warningDiskRecent or math.min(8,#warningDiskRecent)) do
+        local sample=warningDiskRecent[i]
+        local color=sample.color or Color3.new()
+        local size=sample.lastSize or sample.firstSize
+        local green=math.abs(math.round(color.R*255)-50)<=5 and math.round(color.G*255)>=250
+            and math.abs(math.round(color.B*255)-50)<=5
+        local fits=math.max(size.X,size.Y,size.Z)<=smallShowerDiskLimit
+        local status=not green and "other color" or (fits and "shower target" or "too large")
+        table.insert(lines,string.format("%s | RGB [%d, %d, %d] | size %.1f × %.1f × %.1f | %s",
+            sample.removedAt and "expired" or "live",
+            math.round(color.R*255),math.round(color.G*255),math.round(color.B*255),
+            size.X,size.Y,size.Z,status))
+        if full then
+            table.insert(lines,string.format("  min %.1f × %.1f × %.1f; max %.1f × %.1f × %.1f",
+                sample.minSize.X,sample.minSize.Y,sample.minSize.Z,
+                sample.maxSize.X,sample.maxSize.Y,sample.maxSize.Z))
+        end
+    end
+    return table.concat(lines,"\n")
+end
+
+function largeWarningDiskText(full)
+    local lines = {string.format("%d WarningDisks exceeded %.0f studs on at least one axis", largeWarningDiskCount, smallShowerDiskLimit)}
+    local limit = full and #largeWarningDiskRecent or math.min(4, #largeWarningDiskRecent)
+    local function vector(value)
+        return string.format("%.2f, %.2f, %.2f", value.X, value.Y, value.Z)
+    end
+    local function rgb(value)
+        return string.format("%d, %d, %d", math.round(value.R*255), math.round(value.G*255), math.round(value.B*255))
+    end
+    for index = 1, limit do
+        local sample = largeWarningDiskRecent[index]
+        local age = (sample.removedAt or os.clock()) - sample.seenAt
+        table.insert(lines, string.format("#%d | %s %.2fs | %s | RGB [%s] | max size [%s]",
+            sample.largeId, sample.removedAt and "expired after" or "live for", age, sample.field,
+            rgb(sample.color), vector(sample.maxSize)))
+        if full then
+            table.insert(lines, string.format("  %s | %s | %s | transparency %.2f", sample.path, sample.className, sample.material, sample.transparency))
+            table.insert(lines, string.format("  First RGB [%s] | First size [%s] | Min [%s] | Last [%s]",
+                rgb(sample.firstColor), vector(sample.firstSize), vector(sample.minSize), vector(sample.lastSize)))
+            table.insert(lines, string.format("  Position [%s] to [%s] | Orientation [%s]",
+                vector(sample.firstPosition), vector(sample.lastPosition), vector(sample.orientation)))
+            table.insert(lines, "  Attributes: " .. (#sample.attributes > 0 and table.concat(sample.attributes, ", ") or "none observed"))
+            table.insert(lines, "  Parent chain:")
+            if #sample.parents == 0 then table.insert(lines, "    none observed") end
+            for _, parent in ipairs(sample.parents) do table.insert(lines, "    " .. parent) end
+            table.insert(lines, "  Descendants:")
+            if #sample.descendants == 0 then table.insert(lines, "    none observed") end
+            for _, descendant in ipairs(sample.descendants) do table.insert(lines, "    " .. descendant) end
+            table.insert(lines, "  Text values:")
+            if not sample.textRecords or #sample.textRecords==0 then table.insert(lines, "    none observed") end
+            for _, record in ipairs(sample.textRecords or {}) do
+                local values={}
+                for _, value in ipairs(record.values) do table.insert(values, string.format("%q",value)) end
+                table.insert(lines, "    " .. record.path .. " | " .. table.concat(values, " → "))
+            end
+        end
+    end
+    return table.concat(lines, "\n")
+end
+
 ExtrasTab:CreateSection("Particle Color Tracking")
 particleColorToggle=ExtrasTab:CreateToggle({
     Name="Track Particles and Collectibles",
@@ -9909,10 +10391,14 @@ ExtrasTab:CreateToggle({
 lobTokenReadout=ExtrasTab:CreateParagraph({Title="Lob Token Decals",Content=trackedLobTokensText()})
 unknownCollectiblesReadout=ExtrasTab:CreateParagraph({Title="Unknown Collectibles",Content=unknownCollectiblesText()})
 particleColorReadout=ExtrasTab:CreateParagraph({Title="Particle and Collectible Inventory",Content=particleColorTrackingText()})
+warningDiskSizeReadout=ExtrasTab:CreateParagraph({Title="WarningDisk Sizes",Content=warningDiskSizeText()})
+largeWarningDiskReadout=ExtrasTab:CreateParagraph({Title="Large WarningDisks",Content=largeWarningDiskText()})
 ExtrasTab:CreateButton({Name="Copy Tracking Inventory",Callback=function()
     if typeof(setclipboard)=="function" then
         setclipboard("LOB TOKEN DECALS\n"..trackedLobTokensText(true).."\n\nUNKNOWN COLLECTIBLES\n"
-            ..unknownCollectiblesText(true).."\n\nINVENTORY\n"..particleColorTrackingText(true))
+            ..unknownCollectiblesText(true).."\n\nWARNING DISK SIZES\n"..warningDiskSizeText(true)
+            .."\n\nLARGE WARNING DISKS\n"..largeWarningDiskText(true)
+            .."\n\nINVENTORY\n"..particleColorTrackingText(true))
     end
 end})
 antiLagBuild(VisualsTab)
@@ -11164,6 +11650,28 @@ end
 
 FarmTab:CreateSection("Autofarm")
 farmLobs=true
+farmShowers=true
+farmCoconutCombo=false
+coconutComboMaxStack=0
+FarmTab:CreateToggle({
+    Name="Farm Combo Coconut", Flag="FarmComboCoconut", CurrentValue=false,
+    Callback=function(value) farmCoconutCombo=value; if not value then coconutComboChase=nil end end,
+})
+FarmTab:CreateSlider({
+    Name="Max Combo Stack", Flag="CoconutComboMaxStack", Range={0,100}, Increment=1,
+    Prefix="x", CurrentValue=0,
+    Callback=function(value) coconutComboMaxStack=value end,
+})
+FarmTab:CreateParagraph({Title="Combo limit",Content="x0 and x100 mean unlimited. Values x1–x99 stop at the selected stack."})
+FarmTab:CreateToggle({
+    Name="Farm Showers",
+    Flag="FarmShowers",
+    CurrentValue=true,
+    Callback=function(value)
+        farmShowers=value
+        if not value then showerChase=nil end
+    end,
+})
 FarmTab:CreateToggle({
     Name="Collect Lobs",
     Flag="CollectLobs",
@@ -11182,6 +11690,9 @@ Tab:CreateToggle({
         autoFarm = Value
         if Value then
             sprinklerPlaced = false
+        elseif type(clearFace)=="function" then
+            local humanoid=getCharacter()
+            clearFace(humanoid)
         end
     end
 })
@@ -11266,10 +11777,19 @@ FieldDropdown = Tab:CreateDropdown({
     Callback = function(Options)
         local name = readDropdownOption(Options)
         if name and flowerZones:FindFirstChild(name) then
+            local changed=name~=selectedFieldName
             selectedFieldName = name
             sprinklerPlaced = false
             table.clear(ignored)
             resetPrecise()
+            if changed and boostMode then
+                resetFieldReturn()
+                local humanoid,root=getCharacter()
+                if root then
+                    releaseTravel(root)
+                    if humanoid then humanoid:MoveTo(root.Position) end
+                end
+            end
         end
     end
 })
@@ -11306,13 +11826,19 @@ task.spawn(function()
 end)
 
 FarmTab:CreateSection("Boosting")
-FarmTab:CreateParagraph({Title="Boost Precise Safety",Content="Boost Mode collects the selected precise target and avoids other live crosshairs. Precision refresh and precise-mark farming stay enabled. Non-target danger triggers an escape."})
+FarmTab:CreateParagraph({Title="Boost Precise Safety",Content="Boost Mode stays in the selected field, collects the selected precise target, and avoids other live crosshairs. Standing in Precise shots is disabled; Precision refresh and precise-mark farming stay enabled."})
+FarmTab:CreateParagraph({Title="Boost Materials",Content="While boosting, Auto Stinger runs every 10 seconds and Auto Jelly Beans every 50 seconds."})
 
 FarmTab:CreateToggle({
     Name = "Boost Mode",
     CurrentValue = false,
     Flag = "BoostMode",
     Callback = function(Value)
+        if Value and not boostMode then
+            local now = os.clock()
+            boostStingerNextAt = now + 10
+            boostJellyBeanNextAt = now + 50
+        end
         boostMode = Value
         boostPreciseFrameHazards=nil
         boostDodgeState=nil
@@ -11322,6 +11848,7 @@ FarmTab:CreateToggle({
             preciseClearMotion()
             if preciseFarm and preciseFarm.standTarget then preciseReleaseStand() end
             if preciseFarm then preciseFarm.postTaskReady = false end
+            hiveClaimTarget=nil
             resetFieldReturn()
         end
     end
@@ -11417,14 +11944,14 @@ FarmTab:CreateToggle({
     Flag = "StandInPreciseShot",
     Callback = function(Value)
         standInShot = Value
-        if not Value and typeof(preciseDropStand) == "function" then
+        if not Value and preciseFarm.standAction=="normal" and typeof(preciseDropStand) == "function" then
             preciseDropStand("shot")
         end
     end
 })
 
 FarmTab:CreateSlider({
-    Name = "Stand At Bag",
+    Name = "Precise Shot Capacity",
     Range = { 1, 100 },
     Increment = 1,
     Suffix = "%",
@@ -11433,6 +11960,14 @@ FarmTab:CreateSlider({
     Callback = function(Value)
         standShotAt = Value
     end
+})
+
+FarmTab:CreateToggle({
+    Name="Stand In Precise Shot At Capacity",CurrentValue=true,Flag="StandInPreciseShotAtCapacity",
+    Callback=function(value)
+        standAtCapacity=value
+        if not value and preciseFarm.standAction=="capacity" then preciseDropStand("shot") end
+    end,
 })
 
 FarmTab:CreateSection("Scorching Star")
@@ -11910,7 +12445,8 @@ stopEverythingToggle = SessionTab:CreateToggle({
     Callback = function(Value)
         stopEverything = Value
         if Value then
-            local character, root = getCharacter()
+            local humanoid, root = getCharacter()
+            clearFace(humanoid)
             if root then releaseTravel(root) end
             if magicBeanHeldRoot then
                 releaseTravel(magicBeanHeldRoot)
@@ -11929,6 +12465,7 @@ stopEverythingToggle = SessionTab:CreateToggle({
             planterLinkStay = nil
             xflameCamp = false
             xflameCampUntil = 0
+            xflameCampMoveGoal = nil
             if root and root.Parent then
                 local humanoid = root.Parent:FindFirstChildOfClass("Humanoid")
                 if humanoid then humanoid:MoveTo(root.Position) end
@@ -12169,6 +12706,46 @@ VisualsTab:CreateToggle({
     Flag = "SpectateLobs",
     CurrentValue = false,
     Callback = setLobSpectating,
+})
+
+VisualsTab:CreateToggle({
+    Name = "Highlight Showers",
+    Flag = "HighlightShowers",
+    CurrentValue = false,
+    Callback = function(value)
+        showShowerHighlights=value
+        drawShowerHighlights()
+    end
+})
+
+VisualsTab:CreateToggle({
+    Name = "Highlight Coconuts",
+    Flag = "HighlightCoconuts",
+    CurrentValue = false,
+    Callback = function(value)
+        showCoconutHighlights=value
+        drawCoconutHighlights()
+    end
+})
+
+VisualsTab:CreateToggle({
+    Name = "Highlight Coconut Combo",
+    Flag = "HighlightCoconutCombo",
+    CurrentValue = false,
+    Callback = function(value)
+        showCoconutComboHighlights=value
+        drawCoconutHighlights()
+    end
+})
+
+VisualsTab:CreateToggle({
+    Name = "Highlight Green Parts",
+    Flag = "HighlightGreenParts",
+    CurrentValue = false,
+    Callback = function(value)
+        showGreenPartHighlights=value
+        drawGreenPartHighlights()
+    end
 })
 
 VisualsTab:CreateToggle({
@@ -12553,15 +13130,30 @@ function collectCenterBattleToken(humanoid, root)
         end
     end
     if not best then
+        centerBattleTarget=nil
         return false
     end
-    if flatDist(root.Position, best.Position) <= 3.5 then
-        ignored[best] = true
-        tokenArrivalCooldown[best] = os.clock() + 0.9
+    if centerBattleTarget and centerBattleTarget.Parent and isInsideField(centerBattleTarget.Position,zone)
+        and inFieldCenter(centerBattleTarget.Position) and not ignored[centerBattleTarget] then
+        best=centerBattleTarget
+    end
+    if centerBattleTarget~=best or not collectibleWalkPending or collectibleWalkPending.token~=best then
+        disconnectCollectibleWalk()
+        centerBattleTarget=best
+        lockedFarmToken=best
+        collectibleWalkPending={token=best,done=false}
+        walkCommandTarget=nil
+    elseif collectibleWalkPending.done then
+        ignored[best]=true
+        disconnectCollectibleWalk()
+        collectibleWalkPending=nil
+        lockedFarmToken=nil
+        centerBattleTarget=nil
+        tokenArrivalCooldown[best]=os.clock()+0.9
         return false
     end
-    steadyMove(humanoid, root, Vector3.new(best.Position.X, root.Position.Y, best.Position.Z), true)
-    explainDecision("X-Flame center", "battle token inside the field center")
+    steadyMove(humanoid, root, collectibleApproach(humanoid,root,best,collectibleWalkPending), true)
+    explainDecision("X-Flame center", string.format("collecting %s, %.1f studs away, inside the center zone",getTokenName(best) or "battle token",flatDist(root.Position,best.Position)))
     return true
 end
 
@@ -12589,43 +13181,32 @@ function holdXflameCamp(humanoid, root)
     if humanoid and root then yieldUrgentPetalsForTask(humanoid, root) end
     if not humanoid or not root or not xflameSpawnFrame or xflameSpawnRoot ~= root then return false end
     if walkingRoute or travelNoclip then releaseTravel(root) end
-    clearFace(humanoid)
     xflameCampStatus=string.format("Holding activation position | %.1fs remaining",math.max(0,xflameCampUntil-os.clock()))
-    travelThisFrame = true -- Idle cleanup must not release the pinned root.
-    preciseRouteLocked = false
-    preciseStraight = false
-    humanoid.PlatformStand = false
-    humanoid.AutoRotate = false
-    humanoid:MoveTo(root.Position)
-    root.AssemblyLinearVelocity = Vector3.zero
-    root.AssemblyAngularVelocity = Vector3.zero
-    root.Anchored = true
-    local frame=xflameSpawnFrame
-    if faceFires then
-        if xflameCampFaceRoot~=root or not xflameCampFaceAt or os.clock()-xflameCampFaceAt>=0.1 then
-            xflameCampFaceRoot=root
-            xflameCampFaceAt=os.clock()
-            xflameCampFacePos=chooseFacingFlame(root)
-        end
-        local at=xflameSpawnFrame.Position
-        local flame=xflameCampFacePos
-        if flame then
-            local look=Vector3.new(flame.X,at.Y,flame.Z)
-            if (look-at).Magnitude>0.1 then
-                frame = naturalFlameFacing and naturalFlameTurn(root.CFrame, at, look) or CFrame.lookAt(at, look)
-            end
-        else
-            frame=CFrame.new(at)*root.CFrame.Rotation
-        end
+    travelThisFrame=true
+    preciseRouteLocked=false
+    preciseStraight=false
+    root.Anchored=false
+    humanoid.PlatformStand=false
+    local at=xflameSpawnFrame.Position
+    local now=os.clock()
+    local returning=travelFlat(root.Position,at)>0.4
+    local target=returning and at or root.Position
+    if not xflameCampMoveGoal or returning~=xflameCampReturning
+        or (returning and now-(xflameCampMoveAt or 0)>=0.5) then
+        humanoid:MoveTo(target)
+        xflameCampMoveGoal=target
+        xflameCampReturning=returning
+        xflameCampMoveAt=now
     end
-    if root.CFrame ~= frame then root.CFrame = frame end
+    faceTowardFlame(humanoid,root)
     return true
 end
 
 function finishXflameCamp(humanoid, root, reason)
-    xflameCampFaceRoot=nil
-    xflameCampFaceAt=nil
-    xflameCampFacePos=nil
+    xflameCampMoveGoal=nil
+    xflameCampReturning=nil
+    xflameCampMoveAt=nil
+    clearFace(humanoid)
     xflameCampStatus="Released: "..(reason or "higher-priority task, setting, or stop")
     xflameCamp = false
     xflameCampUntil = -1
@@ -13077,6 +13658,16 @@ function drxCreateRankList(tab, title, options)
         BackgroundColor3 = drxTheme.purple, BorderSizePixel = 0
     }, holder)
     drxRound(reset)
+    if options.add then
+        summary.Size=UDim2.new(1,-112,0,25)
+        local add=drxMake("TextButton",{
+            Text="+", Size=UDim2.fromOffset(27,24), Position=UDim2.new(1,-99,0,39),
+            TextColor3=drxTheme.text, FontFace=drxTheme.font, TextSize=17,
+            BackgroundColor3=drxTheme.purple, BorderSizePixel=0,
+        },holder)
+        drxRound(add)
+        drxListen(add.Activated,options.add)
+    end
     local list = drxMake("ScrollingFrame", {
         Position = UDim2.fromOffset(8,70), Size = UDim2.new(1,-16,1,-78),
         BackgroundTransparency = 1, BorderSizePixel = 0, ScrollingDirection = Enum.ScrollingDirection.Y,
@@ -13112,6 +13703,7 @@ function drxCreateRankList(tab, title, options)
         }, list)
         drxRound(row)
         local display = { row = row }
+        local shift=options.enabled and 26 or 0
         display.rank = drxText(row,"",11,UDim2.fromOffset(7,0),UDim2.fromOffset(23,30))
         display.rank.TextColor3 = drxTheme.muted
         display.icon = drxMake("ImageLabel", {
@@ -13122,13 +13714,21 @@ function drxCreateRankList(tab, title, options)
         display.caption = drxText(row,"",13,UDim2.fromOffset(55,0),UDim2.new(1,-137,1,0))
         display.caption.TextWrapped = false
         display.caption.TextTruncate = Enum.TextTruncate.AtEnd
-        display.up = button(row,"↑",-79,function() move(display.name,-1) end)
-        display.down = button(row,"↓",-53,function() move(display.name,1) end)
+        display.up = button(row,"↑",-79-shift,function() move(display.name,-1) end)
+        display.down = button(row,"↓",-53-shift,function() move(display.name,1) end)
         display.change = button(row,"×",-27,function()
             if options.change and not display.fixed then options.change(display.name,display.available); render() end
         end)
+        if options.settings then
+            display.settings=button(row,"⚙",-27-shift,function() options.settings(display.name) end)
+        end
+        if options.enabled then
+            display.enabled=button(row,"",-27,function() options.toggle(display.name); render() end)
+            display.enabled.Size=UDim2.fromOffset(19,19)
+            display.enabled.Position=UDim2.new(1,-24,0,5)
+        end
         local drag = drxMake("TextButton", {
-            Text = "", BackgroundTransparency = 1, Position = UDim2.fromOffset(0,0), Size = UDim2.new(1,-80,1,0)
+            Text = "", BackgroundTransparency = 1, Position = UDim2.fromOffset(0,0), Size = UDim2.new(1,-80-shift,1,0)
         }, row)
         drxListen(drag.InputBegan,function(input)
             if input.UserInputType == Enum.UserInputType.MouseButton1 and display.movable and filter.Text == "" then
@@ -13173,11 +13773,16 @@ function drxCreateRankList(tab, title, options)
                 display.icon.Image = icon or ""
                 display.icon.Visible = icon ~= nil
                 display.caption.Position = UDim2.fromOffset(icon and 55 or 29,0)
-                display.caption.Size = UDim2.new(1,icon and -137 or -111,1,0)
+                display.caption.Size = UDim2.new(1,(icon and -137 or -111)-(options.enabled and 26 or 0),1,0)
                 display.up.Visible = display.movable and rank > 1
                 display.down.Visible = display.movable and rank < #names
                 display.change.Visible = options.change ~= nil and not display.fixed
                 display.change.Text = display.available and "+" or "×"
+                if display.enabled then
+                    local enabled=options.enabled(name)
+                    display.enabled.Text=enabled and "✓" or "×"
+                    display.enabled.BackgroundColor3=enabled and Color3.fromRGB(34,124,69) or Color3.fromRGB(158,46,53)
+                end
                 display.row.Visible = true
             end
         end
@@ -13196,24 +13801,44 @@ function drxCreateRankList(tab, title, options)
     return render
 end
 
+function openPrioritySetting(label,sectionName)
+    for item,entry in pairs(DRXQNHUI.searchIndex) do
+        if item.Parent and entry.label==label and (not sectionName or entry.section.holder.Name==sectionName) then
+            local tab,section=entry.tab,entry.section
+            DRXQNHUI.setActive(tab)
+            tab:SelectSubsection(section.group)
+            section:setExpanded(true)
+            task.delay(drxTheme.tween.Time+0.04,function()
+                if not item.Parent or DRXQNHUI.activeTab~=tab or tab.activeSubsection~=section.group then return end
+                local page=tab.scroll
+                local y=page.CanvasPosition.Y+item.AbsolutePosition.Y-page.AbsolutePosition.Y-38
+                page.CanvasPosition=Vector2.new(0,math.max(0,y))
+            end)
+            return true
+        end
+    end
+    return false
+end
+
 function buildPriorityTab()
-    local defaultActions = table.clone(actionPriority)
     local defaultTokens = table.clone(tokenWeights)
-    local actionControls, tokenControls = {}, {}
-    local updateActions, updateTokens
+    local tokenControls = {}
+    local updateTokens
     PrioritiesTab:CreateSection("Dynamic Priorities")
+    PrioritiesTab:CreateToggle({Name="Use Dynamic Token Weights",CurrentValue=false,Flag="UseDynamicTokenWeights",
+        Callback=function(value) useDynamicTokenWeights=value end})
+    PrioritiesTab:CreateSection("Field Actions")
     PrioritiesTab:CreateToggle({
         Name = "Enable Action Priority",
         CurrentValue = false,
         Flag = "EnableActionPriority",
         Callback = function(Value)
             actionPriorityEnabled = Value
-            if updateActions then drxQueueLayout(actionControls, updateActions) end
+            rankedFarmActions = nil
         end
     })
-    for _, actionName in ipairs(actionPriorityOrder) do
-        local name = actionName
-        actionControls[name] = PrioritiesTab:CreateSlider({
+    for _, name in ipairs(simpleActionPriorityOrder) do
+        PrioritiesTab:CreateSlider({
             Name = name,
             Range = { 1, 100 },
             Increment = 1,
@@ -13221,7 +13846,7 @@ function buildPriorityTab()
             Flag = "Action" .. string.gsub(name, "%W", ""),
             Callback = function(Value)
                 actionPriority[name] = Value
-                if updateActions then drxQueueLayout(actionControls, updateActions) end
+                rankedFarmActions = nil
             end
         })
     end
@@ -13296,8 +13921,8 @@ function buildPriorityTab()
     PrioritiesTab:CreateSlider({
         Name = "Unknown Token",
         Range = { 0, 20000 },
-        Increment = 100,
-        CurrentValue = 15,
+        Increment = 1,
+        CurrentValue = 1,
         Flag = "UnknownTokenWeight15",
         Callback = function(Value)
             unknownTokenWeight = Value
@@ -13305,77 +13930,87 @@ function buildPriorityTab()
     })
 
     local groups = {
-        { "Ability Tokens", { "Red Boost", "Focus", "Inspire", "Token Link", "Flame", "Baby Love", "Honey Mark", "Pollen Mark", "Inferno", "Science Bear Morph", "Black Bear Morph", "Brown Bear Morph", "Panda Bear Morph", "Polar Bear Morph", "Mother Bear Token", "Target Practice", "Melody", "Mark Surge", "Triangulate", "Buzz Bomb Plus", "Buzz Bomb", "Tabby Scratch", "Beamstorm", "White Boost", "Haste", "Blue Boost", "Blue Sync", "Cobalt Pulse", "Frog" } },
+        { "Ability Tokens", { "Red Boost", "Focus", "Inspire", "Token Link", "Flame", "Baby Love", "Honey Mark", "Pollen Mark", "Inferno", "Bear Morph", "Target Practice", "Melody", "Mark Surge", "Triangulate", "Bomb", "Tabby Scratch", "Beamstorm", "White Boost", "Haste", "Blue Boost", "Blue Sync", "Cobalt Pulse", "Frog" } },
         { "Loot Tokens", { "Honey Drop", "Gumdrops", "Treat", "Coconut", "Glue", "Enzymes", "Glitter", "Bitterberry", "Whirligig", "Micro Converter", "Field Dice", "Loaded Dice", "Smooth Dice", "Red Balloon", "Honeysuckle", "Bloom Shaker", "Cloud Vial", "Ant Pass", "Robo Pass", "Broken Drive", "Snowflake", "Smiley", "Strawberry", "Pineapple", "Blueberry", "Sunflower Seed", "Gingerbread Bear", "Ticket", "Moon Charm", "Jellybeans", "White Jellybean", "Diamond Egg", "Gold Egg", "Star Jelly", "Royal Jelly", "Sticker: Elliptical Leaf", "Sticker: Unidentified Variant" } }
     }
+    local listed={}
+    for _,group in ipairs(groups) do
+        for _,name in ipairs(group[2]) do listed[name]=true end
+    end
+    local remaining={}
+    for name in pairs(tokenWeights) do
+        if not listed[name] and not bearMorphType(name) and not isBombPriorityToken(name) then table.insert(remaining,name) end
+    end
+    table.sort(remaining)
+    if #remaining>0 then table.insert(groups,{"Other Token Weights",remaining}) end
     for _, group in ipairs(groups) do
         PrioritiesTab:CreateSection(group[1])
         for _, tokenName in ipairs(group[2]) do
-            local startWeight = tokenWeights[tokenName] or 15
-            if equalFarmTokens[tokenName] then
-                startWeight = 5000
-                tokenWeights[tokenName] = 5000
-            end
+            local startWeight = getTokenWeight(tokenName)
             local slider = PrioritiesTab:CreateSlider({
                 Name = tokenName == "Flame" and "Flame Fuel" or tokenName,
                 Range = { 0, 20000 },
                 Increment = 1,
                 CurrentValue = startWeight,
-                Flag = "Prio" .. string.gsub(tokenName, "%W", ""),
+                DurationToken = tokenName,
+                Flag = tokenName=="Bear Morph" and "PrioBlackBearMorph"
+                    or tokenName=="Bomb" and "PrioBuzzBomb" or ("Prio" .. string.gsub(tokenName, "%W", "")),
                 Callback = function(Value)
                     tokenWeights[tokenName] = Value
                     if updateTokens then drxQueueLayout(tokenControls, updateTokens) end
                 end
             })
             tokenControls[tokenName] = slider
-            if equalFarmTokens[tokenName] then
-                equalPrioritySliders[tokenName] = slider
-            end
-            if tokenName == "Mark Surge" then markSurgePrioritySlider = slider end
         end
     end
-    PrioritiesTab:CreateSection("Field Actions")
-    PrioritiesTab:CreateButton({
-        Name = "Toggle custom action order",
-        Callback = function() DRXQNHUI.flags.EnableActionPriority:Set(not actionPriorityEnabled); updateActions() end
-    })
-    updateActions = drxCreateRankList(PrioritiesTab, "Field Actions", {
-        placeholder = "Filter field tasks…",
-        summary = function(count)
-            return string.format("%d tasks · %s",count,actionPriorityEnabled and "Custom order" or "Default order")
-        end,
-        order = function()
-            local rows = table.clone(actionPriorityOrder)
-            if not actionPriorityEnabled then return rows end
-            table.sort(rows,function(a,b)
-                if actionPriority[a] == actionPriority[b] then
-                    return table.find(actionPriorityOrder,a) < table.find(actionPriorityOrder,b)
-                end
-                return actionPriority[a] > actionPriority[b]
-            end)
-            return rows
-        end,
-        apply = function(order)
-            DRXQNHUI.flags.EnableActionPriority:Set(true)
-            for index,name in ipairs(order) do actionControls[name]:Set(80-(index-1)*10) end
-        end,
-        reset = function()
-            for name,control in pairs(actionControls) do control:Set(defaultActions[name]) end
-            DRXQNHUI.flags.EnableActionPriority:Set(false)
-        end
-    })
     PrioritiesTab:CreateSection("Token Priorities")
+    PrioritiesTab:CreateParagraph({
+        Title="Token weights",
+        Content="Equal weights use distance as a tiebreaker. Remove a token from the ranked list or set its weight to 0 to skip it during normal collection. Applying a preset replaces token weights.",
+    })
+    local selectedPreset="Red"
+    PrioritiesTab:CreateDropdown({
+        Name="Hive Priority Preset", Options={"Red","White","Blue"}, CurrentOption={"Red"},
+        Flag="HivePriorityPreset", Callback=function(value) selectedPreset=value[1] or "Red" end,
+    })
+    PrioritiesTab:CreateButton({Name="Apply Priority Preset",Callback=function()
+        local weights=redTokenPriorityPreset
+        if selectedPreset~="Red" then
+            local shared={["Token Link"]=5000,Inspire=5000,Haste=4000,Focus=3500,Melody=3000,["Baby Love"]=3000}
+            if selectedPreset=="White" then
+                shared["White Boost"]=5000
+                shared["Pollen Mark"]=4900
+                shared["Honey Mark"]=4800
+                shared.Gumdrops=4500
+                shared.Triangulate=4200
+                shared["Mark Surge"]=4000
+            else
+                shared["Blue Boost"]=5000
+                shared["Blue Sync"]=4900
+                shared["Cobalt Pulse"]=4800
+                shared.Frog=4700
+                shared.Blueberry=3600
+                shared.Bomb=3200
+            end
+            weights=shared
+        end
+        for name,control in pairs(tokenControls) do control:Set(weights[name] or 1) end
+        DRXQNHUI.flags.UnknownTokenWeight15:Set(1)
+        DRXQNHUI.flags.UseDynamicTokenWeights:Set(false)
+    end})
     local icons = {}
     for asset,name in pairs(tokenRegistry) do icons[name] = "rbxassetid://"..asset end
+    icons["Bear Morph"]=icons["Black Bear Morph"]
+    icons.Bomb="rbxassetid://1442725244"
     updateTokens = drxCreateRankList(PrioritiesTab, "Token Priorities", {
         placeholder = "Filter tokens…", icons = icons,
         summary = function(active,available,fixed)
-            return string.format("%d ranked · %d available · %d automatic",active,available,fixed)
+            return string.format("%d ranked · %d available",active,available)
         end,
         order = function()
             local active,available,fixed = {},{},{}
             for name in pairs(tokenControls) do
-                local list = equalFarmTokens[name] and fixed or (getTokenWeight(name) > 0 and active or available)
+                local list = getTokenWeight(name) > 0 and active or available
                 table.insert(list,name)
             end
             table.sort(active,function(a,b)
@@ -13396,7 +14031,7 @@ function buildPriorityTab()
         end,
         reset = function()
             for name,control in pairs(tokenControls) do
-                if not equalFarmTokens[name] then control:Set(defaultTokens[name] or 15) end
+                control:Set(defaultTokens[name] or 1)
             end
         end
     })
@@ -13407,7 +14042,6 @@ function buildPriorityTab()
     end
 end
 
-equalPrioritySliders = {}
 buildPriorityTab()
 
 function dashboardNextEvent()
@@ -13525,7 +14159,7 @@ function drxBuildDashboard(ui)
         drxMake("Frame",{Name="Fill",Size=UDim2.fromScale(0,1),BackgroundColor3=Color3.fromRGB(color.r,color.g,color.b),BorderSizePixel=0},rail)
         petals[i]={text=petals[i],bar=rail.Fill}
     end
-    local dependencies={XflameCampTime5="CampXflame",CenterXflameAt="CenterForXflame",StandShotAt="StandInPreciseShot",BalloonMinutes="ConvertHiveBalloon"}
+    local dependencies={XflameCampTime5="CampXflame",CenterXflameAt="CenterForXflame",StandShotAt="StandInPreciseShotAtCapacity",BalloonMinutes="ConvertHiveBalloon"}
     local dependent={}
     local paths={}
     local list={}
@@ -13580,15 +14214,6 @@ function drxBuildDashboard(ui)
         BorderSizePixel=0,BackgroundTransparency=0.9,BackgroundColor3=Color3.new(1,1,1),ZIndex=10},ui.gui)
     ui.highlight=highlight
     drxRound(highlight,UDim.new(1,0))
-    drxListen(UserInputService.InputChanged,function(input)
-        if input.UserInputType~=Enum.UserInputType.MouseMovement then return end
-        highlight.Visible=ui.pointerOwner~=nil and drxQuality()==3
-        if highlight.Visible then
-            local mouse=UserInputService:GetMouseLocation()
-            if not ui.gui.IgnoreGuiInset then mouse -= game:GetService("GuiService"):GetGuiInset() end
-            highlight.Position=UDim2.fromOffset(mouse.X,mouse.Y)
-        end
-    end)
     local toast=label(ui.gui,"",0,0,320,34)
     toast.TextXAlignment=Enum.TextXAlignment.Center
     toast.BackgroundColor3=drxTheme.section
@@ -13721,20 +14346,8 @@ end
 drxBuildDashboard(Window)
 
 DRXQNHUI:LoadConfiguration()
--- Migrate the old default without replacing a custom Mark Surge priority.
-if markSurgePrioritySlider and (tonumber(DRXQNHUI.flagValues.PrioMarkSurge) or 200) == 200 then
-    markSurgePrioritySlider:Set(5000)
-end
 if stopEverythingToggle then stopEverythingToggle:Set(false) end
 stopEverything = false
-for tokenName in pairs(equalFarmTokens) do
-    tokenWeights[tokenName] = 5000
-end
-for _, slider in pairs(equalPrioritySliders) do
-    pcall(function()
-        slider:Set(5000)
-    end)
-end
 smileyMinDupes = 5
 if smileyDupeSlider then
     pcall(function()
@@ -13991,7 +14604,7 @@ function getBestTarget(root, skipArrived)
                 continue
             end
             local weight = tokenChoiceWeight(name)
-            local urgent = markTokenUrgent(name)
+            local urgent = weight>0 and markTokenUrgent(name)
             if urgent then
                 weight = urgentMarkWeight or 12000
             end
@@ -14032,7 +14645,13 @@ function getBestTarget(root, skipArrived)
         tokenSelectionReason = "no eligible collectible in selected field"
         diagnosticLog("token-none", "No token target | collectibles may be filtered, outside the selected field, or have zero weight", 5)
     else
-        tokenSelectionReason = "selected " .. tostring(getTokenName(bestTarget) or "unknown token")
+        local name=getTokenName(bestTarget) or "unknown token"
+        local inside=insideMarkRadius(bestTarget.Position)
+        local weight=inside and maxWeight or outsideWeight
+        local urgent=markTokenUrgent(name)
+        tokenSelectionReason = string.format("%s selected in %s; %s, effective weight %.0f%s; %.1f studs away",
+            name,activeFarmFieldName() or "selected field",inside and "inside a preferred mark" or "outside marks",
+            weight,urgent and ", urgent mark bonus" or "",(bestTarget.Position-root.Position).Magnitude)
     end
     return bestTarget
 end
@@ -14050,7 +14669,7 @@ function farmTokenStillValid(token, root)
     if ignoreHoneyTokens and name == "Honey Drop" then return false end
     if collectBearMorph and bearMorphActive(name) then return false end
     local weight = tokenChoiceWeight(name)
-    if markTokenUrgent(name) then weight = urgentMarkWeight or 12000 end
+    if weight>0 and markTokenUrgent(name) then weight = urgentMarkWeight or 12000 end
     return weight > 0
 end
 
@@ -14106,6 +14725,7 @@ function noteDupedToken(payload)
         id = key,
         name = tokenNameFromIcon(payload.Icon),
         pos = pos,
+        observedAt = serverNow(),
         endTime = typeof(payload.EndTime) == "number" and payload.EndTime or nil
     }
 end
@@ -14251,6 +14871,8 @@ function noteFieldToken(payload)
         dur = typeof(payload.Dur) == "number" and payload.Dur or nil,
         bindUntil = os.clock() + 2
     }
+    local record=fieldTokenLife[key]
+    if record.name and record.dur and record.dur>0 then observedTokenLifespans[record.name]=record.dur end
     bindFieldTokenParts(true)
 end
 
@@ -15486,6 +16108,7 @@ function collectTokens(humanoid, root, yieldOnArrival)
         if lockedFarmToken then disconnectCollectibleWalk();collectibleWalkPending=nil end
         lockedFarmToken = nil
     end
+    if showerWaitingForTask and not lockedFarmToken then return false end
     if lockedFarmToken and collectibleWalkPending and collectibleWalkPending.token==lockedFarmToken and collectibleWalkPending.done then
         -- Arrival completes this token task even if its visual part lingers.
         ignored[lockedFarmToken] = true
@@ -15510,6 +16133,7 @@ function collectTokens(humanoid, root, yieldOnArrival)
         collectibleWalkPending={token=target,done=false}
         walkCommandTarget=nil
         lockedFarmTokenSince = os.clock()
+        lockedFarmTokenReason = tokenSelectionReason
     end
     if not collectibleWalkPending or collectibleWalkPending.token~=target then
         disconnectCollectibleWalk()
@@ -15517,6 +16141,7 @@ function collectTokens(humanoid, root, yieldOnArrival)
         walkCommandTarget=nil
     end
     consoleTarget = getTokenName(target) or "token"
+    tokenSelectionReason=lockedFarmTokenReason or ("continuing toward "..consoleTarget.."; keeping the existing target lock")
     steadyMove(humanoid, root, collectibleApproach(humanoid, root, target, collectibleWalkPending), true)
     return true
 end
@@ -15527,6 +16152,9 @@ function clearFace(humanoid)
         faceGyro = nil
     end
     if humanoid then
+        local root=humanoid.Parent and humanoid.Parent:FindFirstChild("HumanoidRootPart")
+        local leftover=root and root:FindFirstChild("FaceFireGyro")
+        if leftover then leftover:Destroy() end
         humanoid.AutoRotate = true
     end
 end
@@ -15701,7 +16329,7 @@ function naturalFlameTarget(root)
 end
 
 function faceTowardFlame(humanoid, root)
-    if not faceFires or humanoid.MoveDirection.Magnitude > 0.2 then
+    if stopEverything or not autoFarm or not faceFires or humanoid.MoveDirection.Magnitude > 0.2 then
         clearFace(humanoid)
         return
     end
@@ -15747,6 +16375,7 @@ end
 initializeExistingTokens()
 
 tokenHubConnect(folder.ChildAdded, function(obj)
+    refreshPickupBorn[obj]=os.clock()
     process(obj)
 end)
 tokenHubConnect(folder.ChildRemoved, function(obj)
@@ -16820,14 +17449,16 @@ end
 
 function runExtras()
     if not tokenHubAlive then return end
+    local stingerEnabled = boostMode or autoStinger
+    local jellyEnabled = boostMode or autoJellybeans
     if stopEverything or not autoFarm then
-        jellyBeanStatus = not autoJellybeans and "Disabled"
+        jellyBeanStatus = not jellyEnabled and "Disabled"
             or (stopEverything and "Paused: Stop Everything" or "Waiting: enable Auto Collect")
         return
     end
     local now = os.clock()
     if autoMagicBean then
-        jellyBeanStatus = autoJellybeans and "Paused: Magic Bean mode uses only Magic Beans" or "Disabled"
+        jellyBeanStatus = jellyEnabled and "Paused: Magic Bean mode uses only Magic Beans" or "Disabled"
         if now < magicBeanNextAt then return end
         magicBeanNextAt = now + 5.1
         local events = game:GetService("ReplicatedStorage"):FindFirstChild("Events")
@@ -16844,10 +17475,17 @@ function runExtras()
         end
         return
     end
-    if not autoJellybeans then jellyBeanStatus = "Disabled" end
-    if not autoStinger and not autoCloudVials and not autoJellybeans then return end
-    local stingerDue = autoStinger and now >= stingerNextAt
-    if stingerDue then stingerNextAt = now + stingerWaitSeconds end
+    if not jellyEnabled then jellyBeanStatus = "Disabled" end
+    if not stingerEnabled and not autoCloudVials and not jellyEnabled then return end
+    local stingerDue = stingerEnabled and now >= (boostMode and boostStingerNextAt or stingerNextAt)
+    if stingerDue then
+        if boostMode then boostStingerNextAt = now + 10 end
+        stingerNextAt = now + stingerWaitSeconds
+    end
+    local function scheduleJelly(success)
+        if boostMode then boostJellyBeanNextAt = now + (success and 50 or 5) end
+        jellyBeanNextAt = now + (success and jellyBeanInterval() or 5)
+    end
 
     if autoCloudVials and cloudVialUsesLeft == 0 and now >= cloudVialCycleAt then
         cloudVialUsesLeft = 3
@@ -16855,10 +17493,11 @@ function runExtras()
         cloudVialCycleAt = now + cloudVialWaitMinutes * 60
     end
     local cloudVialDue = autoCloudVials and cloudVialUsesLeft > 0 and now >= cloudVialNextUseAt
-    local jellyDue = autoJellybeans and now >= jellyBeanNextAt
-    if autoJellybeans then
-        if now < jellyBeanNextAt then
-            jellyBeanStatus = string.format("Waiting %.1fs for the configured interval", jellyBeanNextAt-now)
+    local jellyNextAt = boostMode and boostJellyBeanNextAt or jellyBeanNextAt
+    local jellyDue = jellyEnabled and now >= jellyNextAt
+    if jellyEnabled then
+        if not jellyDue then
+            jellyBeanStatus = string.format("Waiting %.1fs for %s", jellyNextAt-now, boostMode and "Boost Mode" or "the configured interval")
         else
             jellyBeanStatus = "Jelly Beans due; sending request"
         end
@@ -16870,7 +17509,7 @@ function runExtras()
     if not command or not command:IsA("RemoteEvent") then
         if cloudVialDue then cloudVialNextUseAt = now + 5 end
         if jellyDue then
-            jellyBeanNextAt = now + 5
+            scheduleJelly(false)
             jellyBeanStatus = "PlayerActivesCommand unavailable; retry in 5s"
         end
         diagnosticLog("auto-consumables-remote", "Auto consumables | PlayerActivesCommand unavailable", 10)
@@ -16910,7 +17549,7 @@ function runExtras()
         else
             jellyBeanStatus = "Request failed: " .. tostring(err)
         end
-        jellyBeanNextAt = now + (ok and jellyBeanInterval() or 5)
+        scheduleJelly(ok)
         if not ok then
             diagnosticLog("auto-jellybean-error", "Auto Jellybeans | " .. tostring(err), 10)
         end
@@ -17289,6 +17928,7 @@ function continueConvert(humanoid, root)
 end
 
 function preciseReleaseStand()
+    preciseFarm.standAction=nil
     local releasedTarget = preciseFarm.standTarget
     preciseFarm.standTarget = nil
     preciseFarm.standKind = nil
@@ -17382,75 +18022,42 @@ function preciseHoldStand(humanoid, root, target, goal)
     return "approaching"
 end
 
-function preciseServiceStand(humanoid, root, allowStart)
-    if not farmPrecise then
+function preciseServiceStand(humanoid, root, mode)
+    local enabled=farmPrecise and ((mode=="mark" and standMarkForScorch and not scorchIsUp())
+        or (not boostMode and ((mode=="normal" and standInShot)
+            or (mode=="capacity" and standAtCapacity and preciseBagReady())
+            or (mode=="full" and precisePollenPercent()>=95))))
+    local active=preciseFarm.standTarget
+    if active and preciseFarm.standAction~=mode then return false end
+    if not enabled then
+        if active then preciseReleaseStand() end
         return false
     end
-    -- A precise task may walk onto a shot to activate it, but the optional
-    -- post-task refresh stands must never run unless at least one stand toggle is on.
-    if not standInShot and not standMarkForScorch then
-        if preciseFarm.standTarget then
-            preciseReleaseStand()
-        end
-        preciseFarm.postTaskReady = false
-        return false
-    end
-    local goal = preciseFarm.standGoal
-        or (preciseFarm.postTaskReady and preciseFarm.completedGoal)
-        or currentGoal()
-    local active = preciseFarm.standTarget
-    local kind = preciseFarm.standKind
-    if not active and (not allowStart or not preciseFarm.postTaskReady) then
-        return false
-    end
+    local goal=preciseFarm.standGoal or preciseFarm.completedGoal or currentGoal()
     if active then
-        local bagStand = preciseBagReady()
-        local shotOwns = kind == "shot" and standInShot and preciseStandContinues(active, goal)
-        local markOwns = kind == "mark" and goal == "Precise mark" and preciseStandContinues(active, goal)
-            and standMarkForScorch and not scorchIsUp()
-        if not active.Parent or (not shotOwns and not markOwns) then
+        if not active.Parent or not preciseStandContinues(active,goal)
+            or (preciseFarm.standSince and os.clock()-preciseFarm.standSince>=2.5) then
             preciseReleaseStand()
-            active = nil
-        elseif preciseFarm.standSince and os.clock() - preciseFarm.standSince >= 2.5 then
-            -- The precise task was already confirmed before this post-task dwell.
-            -- Dwell timeout itself never changes the target's confirmation state.
-            preciseReleaseStand()
-            active = nil
-        end
-    end
-    if not active and allowStart and preciseFarm.postTaskReady then
-        local pick = preciseFarm.completedTarget
-        local pickKind = nil
-        local completedGoal = preciseFarm.completedGoal
-        local validCompletedTarget = pick and pick.Parent == particles and isCrosshair(pick)
-        local bagStand = preciseBagReady()
-        if validCompletedTarget and completedGoal == "Precise mark" and crosshairState(pick) == "alder"
-            and standMarkForScorch and not scorchIsUp() then
-            pickKind = "mark"
-        elseif validCompletedTarget and standInShot and preciseBagReady() then
-            pickKind = "shot"
-        end
-        if not pick then
-            preciseFarm.postTaskReady = false
             return false
         end
-        if not pickKind then
-            preciseFarm.postTaskReady = false
+    elseif preciseFarm.postTaskReady then
+        local pick=preciseFarm.completedTarget
+        if not pick or pick.Parent~=particles or not isCrosshair(pick) then
+            preciseFarm.postTaskReady=false
             return false
         end
-        preciseFarm.standTarget = pick
-        preciseFarm.standKind = pickKind
-        preciseFarm.standSince = nil
-        preciseFarm.standGoal = completedGoal
-        preciseFarm.standAfterTask = true
-        preciseFarm.standBlockedSince = nil
-        preciseFarm.postTaskReady = false
-        active = pick
-        goal = completedGoal
+        if mode=="mark" and (goal~="Precise mark" or crosshairState(pick)~="alder") then return false end
+        preciseFarm.standTarget=pick
+        preciseFarm.standKind=mode=="mark" and "mark" or "shot"
+        preciseFarm.standAction=mode
+        preciseFarm.standSince=nil
+        preciseFarm.standGoal=goal
+        preciseFarm.standAfterTask=true
+        preciseFarm.standBlockedSince=nil
+        preciseFarm.postTaskReady=false
+        active=pick
     end
-    if not active then
-        return false
-    end
+    if not active then return false end
     local why = preciseHoldStand(humanoid, root, active, preciseFarm.standGoal or goal)
     local zone = getSelectedZone()
     if not preciseFarm.standSince and zone and not isInsideField(root.Position, zone) then
@@ -17595,34 +18202,36 @@ function serviceFieldReturn(humanoid, root, zone)
 end
 
 function runFarmAction(name, humanoid, root)
+    if name=="Coconut Combo" then return collectCoconutCombo(humanoid,root) end
+    if name == "Showers" then
+        return collectShower(humanoid,root)
+    end
     if name == "Lobs" then
         return collectLob(humanoid,root)
     end
-    if name == "Precise" then
-        if farmPrecise and preciseFarm.standTarget and preciseSelect(root, currentGoal(), nil, nil) then
-            preciseReleaseStand()
-        end
-        if preciseFarm.standTarget and preciseServiceStand(humanoid, root, false) then
-            explainDecision("Precise stand", "active stand held before lower-priority farm actions")
-            return true
-        end
-        local preciseHandled = farmPrecise and doPrecise(humanoid, root) or false
-        if preciseFarm.postTaskReady and preciseServiceStand(humanoid, root, true) then
-            explainDecision("Precise stand", "precise task completed and a stand toggle qualifies")
-            return true
-        end
-        if preciseHandled then
-            explainDecision("Precise", string.format("phase %s; locked goal %s", tostring(preciseFarm.phase), tostring(preciseFarm.taskGoal or currentGoal())))
-            if preciseFarm.phase ~= "waiting for trio member" and preciseFarm.phase ~= "retrying" then
-                consoleLog(preciseFarm.taskGoal or currentGoal())
-            end
-            return true
-        end
-        if preciseServiceStand(humanoid, root, true) then
-            explainDecision("Precise stand", "eligible post-task stand is active")
+    if name=="Stand in Precise Shot" or name=="Stand in Precise Shot at Capacity" then
+        local mode=name=="Stand in Precise Shot at Capacity" and "capacity" or "normal"
+        if preciseServiceStand(humanoid,root,mode) then
+            explainDecision(name,mode=="capacity" and string.format("Bag is %.0f%% full",precisePollenPercent())
+                or "Holding the completed Precise shot")
             return true
         end
         return false
+    end
+    if name=="Precise" then
+        if farmPrecise and preciseFarm.standTarget then
+            if not preciseSelect(root,currentGoal(),nil,nil) then
+                return preciseServiceStand(humanoid,root,"mark")
+            end
+            preciseReleaseStand()
+        end
+        if preciseServiceStand(humanoid,root,"mark") then return true end
+        local handled=farmPrecise and doPrecise(humanoid,root) or false
+        if handled then
+            explainDecision("Precise",string.format("phase %s; locked goal %s",tostring(preciseFarm.phase),
+                tostring(preciseFarm.taskGoal or currentGoal())))
+        end
+        return handled
     end
     if name == "Smiley" then
         if grabSmiley(humanoid, root) then
@@ -17634,7 +18243,7 @@ function runFarmAction(name, humanoid, root)
     end
     if name == "Token Link" then
         if prioritiseTokenLink and fieldTokenCount() >= (requiredFieldTokens or 1) and collectTokenLink(humanoid, root) then
-            explainDecision("Token Link", "after precise, before petals, field has the required tokens")
+            explainDecision("Token Link", "field has the required tokens and Token Link is eligible")
             return true
         end
         return false
@@ -17650,8 +18259,104 @@ function runFarmAction(name, humanoid, root)
     return false
 end
 
-function collectLob(humanoid,root)
-    if not farmLobs then return false end
+function coconutComboStack(disk)
+    for _, item in ipairs(disk:GetDescendants()) do
+        if item:IsA("TextLabel") then
+            local count=string.match(item.Text,"[xX]%s*(%d+)")
+            if count then return tonumber(count) end
+        end
+    end
+    return nil
+end
+
+function collectCoconutCombo(humanoid,root)
+    if not farmCoconutCombo then coconutComboChase=nil; return false end
+    local zone=getSelectedZone()
+    if not zone or not isInsideField(root.Position,zone) then coconutComboChase=nil; return false end
+    local function eligible(disk)
+        if not disk or coconutWarningDiskKind(disk)~="combo" then return false end
+        local pos=disk.Position
+        if not isInsideField(Vector3.new(pos.X,root.Position.Y,pos.Z),zone) then return false end
+        local count=coconutComboStack(disk)
+        if count==0 then return false end
+        if coconutComboMaxStack>0 and coconutComboMaxStack<100 then
+            return count~=nil and count<coconutComboMaxStack
+        end
+        return true
+    end
+    local chase=coconutComboChase
+    local target=chase and chase.root==root and chase.zone==zone and chase.disk
+    if not eligible(target) then
+        target=nil
+        if showerWaitingForTask then coconutComboChase=nil; return false end
+        local best=math.huge
+        for disk in pairs(showerDisks) do
+            if eligible(disk) then
+                local distance=travelFlat(root.Position,disk.Position)
+                if distance<best then best,target=distance,disk end
+            end
+        end
+        if not target then coconutComboChase=nil; return false end
+        chase={root=root,zone=zone,disk=target,nextUpdate=0}
+        coconutComboChase=chase
+    end
+    travelThisFrame=true
+    local now=os.clock()
+    if now>=chase.nextUpdate then
+        chase.nextUpdate=now+0.05
+        local pos=target.Position
+        walkMove(humanoid,root,Vector3.new(pos.X,root.Position.Y,pos.Z),false,target)
+    end
+    local stack=coconutComboStack(target)
+    explainDecision("Coconut Combo",stack and string.format("catching combo disk showing x%d",stack)
+        or "catching combo disk; stack text unavailable")
+    return true
+end
+
+function collectShower(humanoid,root,waitForTask)
+    if not farmShowers then return false end
+    local zone=getSelectedZone()
+    if not zone or not isInsideField(root.Position,zone) then
+        showerChase=nil
+        return false
+    end
+    local chase=showerChase
+    local disk=chase and chase.root==root and chase.zone==zone and chase.disk
+    if not disk or not isShowerWarningDisk(disk)
+        or not isInsideField(Vector3.new(disk.Position.X,root.Position.Y,disk.Position.Z),zone) then
+        disk=nil
+        local best=math.huge
+        for candidate in pairs(showerDisks) do
+            if isShowerWarningDisk(candidate) then
+                local position=candidate.Position
+                local distance=travelFlat(root.Position,position)
+                if distance<best and isInsideField(Vector3.new(position.X,root.Position.Y,position.Z),zone) then
+                    best,disk=distance,candidate
+                end
+            end
+        end
+        if not disk then showerChase=nil; return false end
+        chase={root=root,zone=zone,disk=disk,nextUpdate=0}
+        showerChase=chase
+    end
+    if waitForTask then
+        showerWaitingForTask=true
+        return false
+    end
+    showerWaitingForTask=false
+    travelThisFrame=true
+    local now=os.clock()
+    if now>=chase.nextUpdate then
+        chase.nextUpdate=now+0.05
+        local position=disk.Position
+        walkMove(humanoid,root,Vector3.new(position.X,root.Position.Y,position.Z),false,disk)
+    end
+    explainDecision("Showers","following bright green WarningDisk in the active field")
+    return true
+end
+
+function collectLob(humanoid,root,chosenBall)
+    if not (farmLobs or chosenBall) then return false end
     local zone=getSelectedZone()
     if not zone or not isInsideField(root.Position,zone) then
         lobChase=nil
@@ -17659,8 +18364,13 @@ function collectLob(humanoid,root)
     end
     local now=os.clock()
     local chase=lobChase
-    local ball=chase and chase.root==root and chase.zone==zone and chase.ball
+    local ball=chosenBall or (chase and chase.root==root and chase.zone==zone and chase.ball)
     if not ball or not isLobBall(ball) or not isInsideField(Vector3.new(ball.Position.X,root.Position.Y,ball.Position.Z),zone) then
+        if chosenBall then return false end
+        if showerWaitingForTask then
+            lobChase=nil
+            return false
+        end
         ball=nil
         local best=math.huge
         for candidate in pairs(lobBalls) do
@@ -17672,6 +18382,10 @@ function collectLob(humanoid,root)
             end
         end
         if not ball then lobChase=nil; return false end
+        chase={root=root,zone=zone,ball=ball,nextUpdate=0}
+        lobChase=chase
+    end
+    if not chase or chase.ball~=ball or chase.root~=root or chase.zone~=zone then
         chase={root=root,zone=zone,ball=ball,nextUpdate=0}
         lobChase=chase
     end
@@ -17697,14 +18411,10 @@ function collectLob(humanoid,root)
 end
 
 function runFieldGather(humanoid, root)
-    local bear = pickDupedBear(root)
-    if bear and doDupedBear(humanoid, root, bear) then
-        explainDecision("Duped Bear Morph", "collecting " .. bear.name .. "; different from the active morph")
-        return true
-    end
-    if farmPetals and petalRefreshDue(root) and doFieldSide(humanoid, root) then
-        explainDecision("Petals", string.format("refresh priority: high %.1fs, medium %.1fs, low %.1fs", petalRefreshHigh, petalRefreshMedium, petalRefreshLow))
-        return true
+    if showerWaitingForTask then
+        if petalRoute.points then return doFieldSide(humanoid, root) end
+        if farmTokenStillValid(lockedFarmToken, root) then return collectTokens(humanoid, root, true) end
+        return false
     end
     -- Finish a started ring or token walk before alternating tasks. A ring is
     -- one turn, while one token arrival is the other turn.
@@ -17716,7 +18426,7 @@ function runFieldGather(humanoid, root)
     end
     if farmTokenStillValid(lockedFarmToken, root) or fieldGatherTurn == "Tokens" then
         if collectTokens(humanoid, root, true) then
-            explainDecision("Tokens", "walking to the selected field token")
+            explainDecision("Tokens", tokenSelectionReason or "walking to the selected token")
             return true
         end
         local tokenArrived = fieldTokenArrivedThisCall
@@ -17737,45 +18447,6 @@ function runFieldGather(humanoid, root)
     if collectTokens(humanoid, root) then
         explainDecision("Tokens", "no petal ring is ready; selecting a token")
         return true
-    end
-    return false
-end
-
-function runFarmActions(humanoid, root)
-    petalGatheringAllowed = true
-    if serviceHighPriorityPetal(humanoid, root) then return true end
-    local order = {}
-    if actionPriorityEnabled then
-        for index, name in ipairs(actionPriorityOrder) do
-            table.insert(order, { name = name, priority = actionPriority[name] or 0, index = index })
-        end
-        table.sort(order, function(a, b)
-            if a.priority == b.priority then
-                return a.index < b.index
-            end
-            return a.priority > b.priority
-        end)
-    else
-        for index, name in ipairs(actionPriorityOrder) do
-            table.insert(order, { name = name, index = index })
-        end
-    end
-    local fieldGatherChecked = false
-    for _, item in ipairs(order) do
-        local gathering = item.name == "Petals" or item.name == "Tokens" or item.name == "Token Continue" or item.name == "Token Select"
-        local handled = false
-        if gathering then
-            if not fieldGatherChecked then
-                fieldGatherChecked = true
-                handled = runFieldGather(humanoid, root)
-            end
-        else
-            handled = runFarmAction(item.name, humanoid, root)
-        end
-        if handled then
-            faceTowardFlame(humanoid, root)
-            return true
-        end
     end
     return false
 end
@@ -17810,10 +18481,502 @@ function holdMagicBeanMode(humanoid, root)
     root.Anchored = true
 end
 
+farmActionHandlers = {
+    ["Early Scorch Lineup"] = function(humanoid,root,ctx)
+        return serviceEarlyScorchLineup(humanoid,root)
+    end,
+    ["Triggered Smiley"] = function(humanoid,root,ctx)
+        return serviceTriggeredSmiley(humanoid,root)
+    end,
+    ["Urgent Petals"] = function(humanoid,root,ctx)
+        if serviceCampPriorityPetals(humanoid,root) then return true end
+        petalGatheringAllowed=not convertingHome and not ctx.outsideField and not returnFieldTarget
+            and not (planterPlacementTrip or planterClaimTripId or questNPCTravel or toyTaskName or combatCurrent)
+        return serviceHighPriorityPetal(humanoid,root)
+    end,
+    ["Active X-Flame Camp"] = function(humanoid,root,ctx)
+        beginObservedXflameCamp(humanoid,root)
+        if xflameCamp and xflameCampUntil > 0 then
+            if updateScorchAndXflame(humanoid, root) then
+                ctx.releaseStand()
+                explainDecision("X-Flame camp", "holding the activation position until the timer or Scorch cutoff")
+                return true
+            end
+        end
+    end,
+    ["Boost Inspire"] = function(humanoid,root,ctx)
+        return serviceBoostInspire(humanoid,root)
+    end,
+    ["Urgent Bear Morph"] = function(humanoid,root,ctx)
+        return serviceUrgentBearRescue(humanoid,root)
+    end,
+    ["Continue Conversion"] = function(humanoid,root,ctx)
+        if not lineupWindowPending and (petalResumeConversion or smileyResumeConversion) then
+            petalResumeConversion = false
+            smileyResumeConversion = false
+            if not boostMode and startHiveConvert(root) then return true end
+        end
+        if convertingHome then
+            clearSmileyTrip()
+            ctx.releaseStand()
+            explainDecision("Convert", "hive conversion is already in progress")
+            continueConvert(humanoid, root)
+            return true
+        end
+    end,
+    ["Boost Duped Tokens"] = function(humanoid,root,ctx)
+        return boostMode and doBoostDuped(humanoid,root)
+    end,
+    ["Finish Smiley"] = function(humanoid,root,ctx)
+        if smileyTrip.id then
+            if grabSmiley(humanoid, root) then
+                explainDecision("Smiley", "finishing the locked Smiley trip before selecting another task")
+                faceTowardFlame(humanoid, root)
+                return true
+            end
+        end
+    end,
+    ["Active Combat"] = function(humanoid,root,ctx)
+        if not lineupWindowPending and serviceCombat(humanoid, root, true) then
+            ctx.releaseStand()
+            return true
+        end
+    end,
+    ["Convert"] = function(humanoid,root,ctx)
+        local bagDue,balloonAttemptDue,now,fullState,fullSource=ctx.bagDue,ctx.balloonAttemptDue,ctx.now,ctx.fullState,ctx.fullSource
+        if not lineupWindowPending and (bagDue or balloonAttemptDue) and now >= (convertNextAt or 0) then
+            ctx.releaseStand()
+            local started = startHiveConvert(root)
+            if started then
+                if ctx.balloonDue then balloonConvertArmed = false end
+                explainDecision("Convert started", bagDue and ("bag full from " .. fullSource) or "hive balloon is ready")
+            else
+                if bagDue then convertFullSince = now - (convertWait or 15) end
+                if balloonAttemptDue then balloonConvertRetryAt = now + 5 end
+                explainDecision("Convert unavailable", "owned hive, spawn position, or hive command is missing; will retry")
+            end
+            return true
+        end
+        if autoConvert and fullState == true and not bagDue then
+            explainDecision("Convert waiting", string.format("bag full from %s; waiting %.1fs", fullSource, math.max(0, (convertWait or 15) - (now - convertFullSince))))
+        end
+    end,
+    ["Planters"] = function(humanoid,root,ctx)
+        -- After a confirmed claim, keep farming its field until a Token Link Collect
+        -- packet for a token spawned in that field arrives. Do not start another planter trip.
+        if autoPlanters and not lineupWindowPending and not boostMode and not planterLinkStay
+            and gatherMayInterrupt("planter", planterPlacementTrip or planterClaimPending
+                or planterPendingPlacement or planterClaimTripId)
+            and servicePlanters(humanoid, root) then
+            ctx.releaseStand()
+            resetFieldReturn()
+            yieldUrgentPetalsForTask(humanoid, root)
+            explainDecision("Planters", "visiting an owned mature planter or carrying out the highest-priority nectar assignment")
+            faceTowardFlame(humanoid, root)
+            return true
+        end
+    end,
+    ["Combat"] = function(humanoid,root,ctx)
+        if not lineupWindowPending and serviceCombat(humanoid, root, false) then
+            ctx.releaseStand()
+            return true
+        end
+    end,
+    ["Quests"] = function(humanoid,root,ctx)
+        if questAuto and not lineupWindowPending and not boostMode
+            and gatherMayInterrupt("quest", questNPCTarget or questNPCPending)
+            and serviceQuestNPC(humanoid, root) then
+            yieldUrgentPetalsForTask(humanoid, root)
+            ctx.releaseStand()
+            resetFieldReturn()
+            return true
+        end
+    end,
+    ["Toys"] = function(humanoid,root,ctx)
+        if not lineupWindowPending and not boostMode and serviceToys(humanoid, root) then
+            yieldUrgentPetalsForTask(humanoid, root)
+            ctx.releaseStand()
+            resetFieldReturn()
+            return true
+        end
+    end,
+    ["Return to Field"] = function(humanoid,root,ctx)
+        local zone=ctx.zone
+        if returnFieldTarget then
+            ctx.releaseStand()
+            if serviceFieldReturn(humanoid,root,zone) then return true end
+        end
+        if zone and not isInsideField(root.Position, zone) then
+            ctx.releaseStand()
+            if serviceFieldReturn(humanoid, root, zone) then return true end
+        end
+    end,
+    ["X-Flame Camp"] = function(humanoid,root,ctx)
+        local campReady = not lineupWindowPending and campXflame and scorchIsUp() and (xflameCount() or 0) >= 25
+            and (not lineupXflameScorch or (lineupPrecisionSafe() and precisionSeconds() > 20 + (xflameCampTime or 0) and not preciseFarm.taskGoal))
+        if campReady and not isInsideField(root.Position, getSelectedZone()) then
+            local campZone = getSelectedZone()
+            if campZone then
+                ctx.releaseStand()
+                if serviceFieldReturn(humanoid, root, campZone) then
+                    explainDecision("X-Flame camp", "returning to the field center before activating X-Flame")
+                    return true
+                end
+            end
+        end
+        if xflameCamp or campReady then
+            if updateScorchAndXflame(humanoid, root) then
+                ctx.releaseStand()
+                explainDecision("X-Flame camp", "holding the activated X-Flame until the camp timer or Scorch cutoff")
+                return true
+            end
+        end
+        if updateScorchAndXflame(humanoid, root) then
+            ctx.releaseStand()
+            explainDecision("X-Flame camp", "camping the x-flame position after conversion and planters")
+            return true
+        end
+    end,
+    ["Center for X-Flame"] = function(humanoid,root,ctx)
+        if not lineupXflameScorch and xflameCenterLocked() and holdFieldCenter(humanoid, root) then
+            ctx.releaseStand()
+            faceTowardFlame(humanoid, root)
+            return true
+        end
+    end,
+    ["Planter Token Link"] = function(humanoid,root,ctx)
+        if planterLinkStay and not boostMode and collectTokenLink(humanoid, root) then
+            explainDecision("Planter field", "collecting Token Link in " .. planterLinkStay.field)
+            return true
+        end
+    end,
+    ["Refresh Rage Lob"] = function(humanoid, root, ctx)
+        return farmLobs and serviceHalfLifeRefresh("Refresh Rage Lob", rageHalfLifeRule, humanoid, root, ctx.zone)
+    end,
+    ["Duped Bear Morph"] = function(humanoid,root,ctx)
+        local bear=pickDupedBear(root)
+        if bear and doDupedBear(humanoid,root,bear) then
+            explainDecision("Duped Bear Morph","collecting "..bear.name.."; different from the active morph")
+            return true
+        end
+    end,
+    ["Petal Refresh"] = function(humanoid,root,ctx)
+        return farmPetals and petalRefreshDue(root) and doFieldSide(humanoid,root)
+    end,
+    ["Petals"] = function(humanoid,root,ctx)
+        if not actionPriorityEnabled then return runFieldGather(humanoid,root) end
+        return doFieldSide(humanoid,root)
+    end,
+    ["Tokens"] = function(humanoid,root,ctx)
+        if actionPriorityEnabled and collectTokens(humanoid,root,true) then
+            explainDecision("Tokens",tokenSelectionReason or "walking to the selected token")
+            return true
+        end
+    end,
+    ["Stay in Marks"] = function(humanoid,root,ctx)
+        if farmMarks and not insideMarkRadius(root.Position) then
+            local spot, mark = nearestMarkPoint(root.Position)
+            if spot then
+                steadyMove(humanoid, root, smoothMarkGoal(humanoid, root, spot, mark.radius), true)
+                faceTowardFlame(humanoid, root)
+                explainDecision("Marks", "staying inside marks because no current action has to finish outside them")
+                return true
+            end
+        end
+    end,
+}
+
+function refreshRuleTier(rule,left,stacks)
+    if stacks~=nil and stacks<(rule.maxStacks or 1) then return 0 end
+    if left==nil then return nil end
+    if not rule.advanced then return left<=rule.simple and 0 or nil end
+    if left<=rule.high then return 10 end
+    if left<=rule.medium then return 5 end
+    if left<=rule.low then return 0 end
+    return nil
+end
+
+function refreshRuleRemaining(rule,now)
+    local buffName=rule.token=="Flame" and "Flame Fuel" or (bearMorphType(rule.token) or rule.token)
+    local row=activeByName[buffName] or (buffName=="Mother Bear Morph" and activeByName["Mother Bear"])
+    if row and not row.missingAt then
+        if row.permanent then return nil end
+        local stacks=row.stacks or 1
+        if not row.seconds then return nil,stacks end
+        local left=math.max(0,row.seconds-(now-(row.readAt or now)))
+        return left,left>0 and stacks or 0
+    end
+    if buffHudScreen and next(buffHudIcons) and tokenBuffDuration(rule.token) then return 0,0 end
+end
+
+function refreshPickupExpired(rule,target,now)
+    local lifespan=rule.lifespan or 0
+    if target.method=="Duped Token" then
+        local entry=dupedTokens[target.ref]
+        if not entry then return true end
+        local serverTime=serverNow()
+        if entry.endTime and serverTime>=entry.endTime then return true end
+        return lifespan>0 and entry.observedAt and serverTime-entry.observedAt>=lifespan
+    end
+    local id=target.method=="Token" and tokenIdByPart[target.ref]
+    local entry=id and fieldTokenLife[id]
+    if entry and entry.spawnTime then
+        local age=serverTick()-entry.spawnTime
+        if entry.dur and age>=entry.dur then return true end
+        if lifespan>0 then return age>=lifespan end
+    end
+    local born=refreshPickupBorn[target.ref]
+    if not born then born=now; refreshPickupBorn[target.ref]=born end
+    return lifespan>0 and now-born>=lifespan
+end
+
+function executeRefreshRule(name,rule,left,humanoid,root,zone,stacks)
+    if not zone then return false end
+    local now=os.clock()
+    local state=refreshRuleTargets[name]
+    if not state or state.root~=root or state.zone~=zone then
+        state={root=root,zone=zone,skip={}}
+        refreshRuleTargets[name]=state
+    end
+    local function valid(target)
+        if not target or (state.skip[target.ref] or 0)>now or refreshPickupExpired(rule,target,now) then return false end
+        if target.method=="Duped Token" then
+            local entry=dupedTokens[target.ref]
+            return entry and entry.name==rule.token and entry.endTime and entry.endTime>serverNow()
+                and isInsideField(entry.pos,zone)
+        end
+        local obj=target.ref
+        if not obj.Parent or not isInsideField(Vector3.new(obj.Position.X,root.Position.Y,obj.Position.Z),zone) then return false end
+        if target.method=="Lob" then return isLobBall(obj) end
+        return obj:IsDescendantOf(folder) and not ignored[obj] and not stockedDupeAt(obj.Position)
+    end
+    local target=state.target
+    if target and not table.find(rule.methods,target.method) then target=nil end
+    if target and target.method=="Token" and collectibleWalkPending
+        and collectibleWalkPending.token==target.ref and collectibleWalkPending.done then
+        ignored[target.ref]=true
+        disconnectCollectibleWalk()
+        collectibleWalkPending=nil
+        if lockedFarmToken==target.ref then lockedFarmToken=nil end
+        target=nil
+    end
+    if not valid(target) then
+        state.target=nil
+        if showerWaitingForTask then return false end
+        if now<(state.nextScan or 0) then return false end
+        state.nextScan=now+0.1
+        local serverTime=serverNow()
+        local bestDistance=math.huge
+        local function consider(method,ref,pos)
+            local distance=flatDist(root.Position,pos)
+            if distance>=bestDistance then return end
+            local candidate={method=method,ref=ref}
+            if valid(candidate) then target,bestDistance=candidate,distance end
+        end
+        target=nil
+        if table.find(rule.methods,"Token") then
+            for _,obj in ipairs(cachedChildren(folder)) do
+                if obj:IsA("BasePart") and (not ignoreHoneyTokens or rule.token~="Honey Drop")
+                    and getTokenName(obj)==rule.token then consider("Token",obj,obj.Position) end
+            end
+        end
+        if table.find(rule.methods,"Duped Token") then
+            for id,entry in pairs(dupedTokens) do
+                if entry.name==rule.token and entry.endTime and entry.endTime>serverTime then consider("Duped Token",id,entry.pos) end
+            end
+        end
+        if table.find(rule.methods,"Lob") then
+            for obj in pairs(lobBalls) do
+                if isLobBall(obj) and getTokenName(obj)==rule.token then consider("Lob",obj,obj.Position) end
+            end
+        end
+        if not target then return false end
+        state.target,state.progressAt,state.best=target,now,math.huge
+        state.priorityTaken=false
+    end
+    local pos=target.method=="Duped Token" and dupedTokens[target.ref].pos or target.ref.Position
+    if name=="Refresh Haste" and not state.priorityTaken then
+        state.priorityTaken=true
+        if xflameCamp then finishXflameCamp(humanoid,root,"urgent Haste refresh") end
+        if preciseFarm and preciseFarm.standTarget then preciseReleaseStand() end
+        if preciseFarm then preciseFarm.postTaskReady=false end
+        if urgentPetalTrip then finishUrgentPetalTrip(humanoid,root,false) end
+        clearSmileyTrip()
+    end
+    local distance=flatDist(root.Position,pos)
+    if distance<state.best-0.35 then
+        state.progressAt,state.best=now,distance
+    elseif target.method~="Lob" and now-state.progressAt>(distance<=3 and 0.35 or 2.5) then
+        table.clear(state.skip)
+        state.skip[target.ref]=now+1.5
+        state.target=nil
+        return false
+    end
+    if target.method=="Lob" then
+        if not collectLob(humanoid,root,target.ref) then return false end
+    elseif target.method=="Token" then
+        if lockedFarmToken~=target.ref or not collectibleWalkPending or collectibleWalkPending.token~=target.ref then
+            disconnectCollectibleWalk()
+            lockedFarmToken=target.ref
+            collectibleWalkPending={token=target.ref,done=false}
+            lockedFarmTokenSince=now
+            walkCommandTarget=nil
+        end
+        steadyMove(humanoid,root,collectibleApproach(humanoid,root,target.ref,collectibleWalkPending),true)
+    else
+        steadyMove(humanoid,root,Vector3.new(pos.X,root.Position.Y,pos.Z),true)
+    end
+    local reason=stacks and stacks<(rule.maxStacks or 1)
+        and string.format("building stacks %d/%d",stacks,rule.maxStacks or 1)
+        or string.format("%.1fs remaining",left or 0)
+    explainDecision(name,target.method.." · "..reason)
+    return true
+end
+
+hasteRefreshRule = { token = "Haste", methods = { "Token", "Duped Token" }, maxStacks = 10 }
+rageHalfLifeRule = { token = "Rage", methods = { "Lob" }, strictlyBelowHalf = true }
+
+function serviceHalfLifeRefresh(name, rule, humanoid, root, zone)
+    local buff = activeByName[rule.token]
+    local duration = tokenBuffDuration(rule.token)
+    local left = buff and not buff.missingAt and shownSeconds(buff)
+    if not duration or not left or left <= 0 or left > duration / 2
+        or (rule.strictlyBelowHalf and left == duration / 2) then
+        refreshRuleTargets[name] = nil
+        return false
+    end
+    return executeRefreshRule(name, rule, left, humanoid, root, zone, buff.stacks)
+end
+
+function serviceUrgentHaste(humanoid, root, zone)
+    local buff = activeByName.Haste
+    local duration = tokenBuffDuration("Haste")
+    local left = buff and not buff.missingAt and shownSeconds(buff)
+    local stacks = buff and buff.stacks
+    if not left or left<=0 or not duration or left >= duration*0.35 then
+        refreshRuleTargets["Refresh Haste"] = nil
+        return false
+    end
+    return executeRefreshRule("Refresh Haste",hasteRefreshRule,left,humanoid,root,zone,stacks)
+end
+
+function serviceFullBagPrecise(humanoid, root)
+    if preciseFarm.standTarget and preciseFarm.standAction~="full" then preciseReleaseStand() end
+    if preciseServiceStand(humanoid,root,"full") then
+        explainDecision("Precise bag conversion",string.format("Bag %.0f%% full; standing in the completed Precise shot",precisePollenPercent()))
+        return true
+    end
+    if doPrecise(humanoid,root) then
+        explainDecision("Precise bag conversion",string.format("Bag %.0f%% full; completing a Precise task before standing in its shot",precisePollenPercent()))
+        return true
+    end
+    return false
+end
+
+function runRankedFieldActions(humanoid,root,context)
+    local order=orderedFieldActions()
+    local previousAction=lastRankedFarmRoot==root and lastRankedFarmAction or nil
+    if previousAction and (disabledFieldActions[previousAction]
+        or (boostMode and (previousAction=="Stand in Precise Shot" or previousAction=="Stand in Precise Shot at Capacity"))) then
+        previousAction=nil
+    end
+    local deferredShower=false
+    local deferredFullPrecise=context.fullPreciseReady and previousAction and previousAction~="Precise"
+        and previousAction~="Stand in Precise Shot" and previousAction~="Stand in Precise Shot at Capacity"
+        and previousAction~="Precise bag conversion"
+    showerWaitingForTask=false
+    lastRankedFarmRoot=root
+    lastRankedFarmAction=nil
+    local due={}
+    local now=os.clock()
+    local standAction=preciseFarm and preciseFarm.standAction
+    if (boostMode and preciseFarm and preciseFarm.standKind=="shot")
+        or (standAction=="normal" and (disabledFieldActions["Stand in Precise Shot"] or not standInShot))
+        or (standAction=="capacity" and (disabledFieldActions["Stand in Precise Shot at Capacity"] or not standAtCapacity)) then
+        preciseReleaseStand()
+    end
+    for name,rule in pairs(refreshRules) do
+        if disabledFieldActions[name] then continue end
+        local left,stacks=refreshRuleRemaining(rule,now)
+        local bonus=refreshRuleTier(rule,left,stacks)
+        if bonus and rule.weight>0 and #rule.methods>0 then due[name]={left=left,stacks=stacks,weight=rule.weight+bonus} end
+    end
+    if next(due) then
+        local rank={}
+        for i,name in ipairs(order) do rank[name]=i end
+        order=table.clone(order)
+        table.sort(order,function(a,b)
+            local function score(name)
+                if due[name] then return due[name].weight end
+                if refreshRules[name] then return -1 end
+                return (actionPriorityEnabled and actionPriority or defaultActionPriority)[name]
+            end
+            local left,right=score(a),score(b)
+            return left==right and rank[a]<rank[b] or left>right
+        end)
+    end
+    for _,name in ipairs(order) do
+        if disabledFieldActions[name] then continue end
+        if boostMode and (name=="Stand in Precise Shot" or name=="Stand in Precise Shot at Capacity") then continue end
+        if deferredFullPrecise and name~=previousAction then continue end
+        local rule=refreshRules[name]
+        local inField=fieldOnlyActions[name] or rule~=nil
+        petalGatheringAllowed=false
+        if inField and (context.outsideField or returnFieldTarget or convertingHome) then continue end
+        if inField then petalGatheringAllowed=true end
+        local handler=farmActionHandlers[name]
+        local handled
+        if deferredFullPrecise and name=="Showers" and name~=previousAction then
+            continue
+        elseif name=="Showers" then
+            handled=collectShower(humanoid,root,previousAction and previousAction~="Showers")
+            deferredShower=showerWaitingForTask
+        elseif rule then
+            if deferredFullPrecise and name==previousAction then showerWaitingForTask=true end
+            if due[name] then handled=executeRefreshRule(name,rule,due[name].left,humanoid,root,context.zone,due[name].stacks) end
+        elseif handler then
+            if deferredFullPrecise and name==previousAction then showerWaitingForTask=true end
+            handled=handler(humanoid,root,context)
+        else
+            if deferredFullPrecise and name==previousAction then showerWaitingForTask=true end
+            handled=runFarmAction(name,humanoid,root)
+        end
+        if handled then
+            lastRankedFarmAction=name
+            showerWaitingForTask=false
+            if inField then faceTowardFlame(humanoid,root) end
+            return true
+        end
+        if name==previousAction then previousAction=nil end
+        if deferredFullPrecise and previousAction==nil then
+            deferredFullPrecise=false
+            showerWaitingForTask=false
+            if serviceFullBagPrecise(humanoid,root) then
+                lastRankedFarmAction="Precise bag conversion"
+                return true
+            end
+        end
+        if deferredShower and previousAction==nil then
+            deferredShower=false
+            showerWaitingForTask=false
+            petalGatheringAllowed=true
+            if collectShower(humanoid,root) then
+                lastRankedFarmAction="Showers"
+                faceTowardFlame(humanoid,root)
+                return true
+            end
+        end
+    end
+    showerWaitingForTask=false
+    petalGatheringAllowed=false
+    return false
+end
+
 function farmDecision(humanoid, root)
     petalGatheringAllowed = false
     preciseStraight = false
     if humanoid.Health <= 0 or root.Parent ~= player.Character then
+        lastRankedFarmAction=nil
         releaseTravel(root)
         explainDecision("Respawning", "waiting for the new character before resuming travel")
         return
@@ -17831,6 +18994,8 @@ function farmDecision(humanoid, root)
         end
     end
     if stopEverything or not autoFarm then
+        lastRankedFarmAction=nil
+        clearFace(humanoid)
         hiveClaimTarget = nil
         hiveClaimCheckAt = 0
         triggeredSmileyPause = nil
@@ -17856,39 +19021,6 @@ function farmDecision(humanoid, root)
         explainDecision("No movement", "character humanoid or root is unavailable")
         return
     end
-    if claimEmptyHive(humanoid, root) then return end
-    if serviceBoostPreciseDodge(humanoid, root) then return end
-    if serviceEarlyScorchLineup(humanoid, root) then return end
-    if serviceTriggeredSmiley(humanoid, root) then return end
-    beginObservedXflameCamp(humanoid,root)
-    if serviceCampPriorityPetals(humanoid, root) then return end
-    -- Smiley and urgent field petals override an active camp hold.
-    if xflameCamp and xflameCampUntil > 0 then
-        if updateScorchAndXflame(humanoid, root) then
-            releaseStandForPriority()
-            explainDecision("X-Flame camp", "holding the activation position until the timer or Scorch cutoff")
-            return
-        end
-    end
-    if serviceBoostInspire(humanoid, root) then return end
-    if serviceUrgentBearRescue(humanoid, root) then return end
-    if not lineupWindowPending and (petalResumeConversion or smileyResumeConversion) then
-        petalResumeConversion = false
-        smileyResumeConversion = false
-        if not boostMode and startHiveConvert(root) then return end
-    end
-    if autoMagicBean then
-        if combatCurrent then combatCancel(root, "Magic Bean mode") end
-        clearSmileyTrip()
-        holdMagicBeanMode(humanoid, root)
-        explainDecision("Magic Bean", "standing still and placing only Magic Beans every 5.1 seconds")
-        return
-    end
-    if toyPostCollect and serviceToyPostCollect(humanoid, root) then
-        explainDecision("Toy pause", "waiting one second after the toy visit before moving on")
-        return
-    end
-    preciseObservePendingGreen()
     if boostMode then
         local selectedZone = selectedFieldName and flowerZones:FindFirstChild(selectedFieldName)
         if walkingRoute and (not selectedZone or not isInsideField(walkingRoute.goal, selectedZone)) then
@@ -17907,25 +19039,36 @@ function farmDecision(humanoid, root)
             convertRemoteAt = nil
             ai.convertAbort = false
         end
-    end
-    if convertingHome then
-        clearSmileyTrip()
-        releaseStandForPriority()
-        explainDecision("Convert", "hive conversion is already in progress")
-        continueConvert(humanoid, root)
-        return
-    end
-    if boostMode and doBoostDuped(humanoid, root) then return end
-    if smileyTrip.id then
-        if grabSmiley(humanoid, root) then
-            explainDecision("Smiley", "finishing the locked Smiley trip before selecting another task")
-            faceTowardFlame(humanoid, root)
+        if preciseFarm and preciseFarm.standKind=="shot" then preciseReleaseStand() end
+        if not selectedZone then
+            releaseTravel(root)
+            humanoid:MoveTo(root.Position)
+            explainDecision("Boost field lock", "selected field is unavailable; waiting for a valid field")
+            return
+        end
+        if not isInsideField(root.Position,selectedZone) then
+            if xflameCamp then finishXflameCamp(humanoid,root,"returning to selected boost field") end
+            if serviceFieldReturn(humanoid,root,selectedZone) then return end
+            explainDecision("Boost field lock", "returning to "..selectedFieldName)
             return
         end
     end
-    if not lineupWindowPending and serviceCombat(humanoid, root, true) then
-        releaseStandForPriority()
+    if not boostMode and claimEmptyHive(humanoid, root) then return end
+    if serviceBoostPreciseDodge(humanoid, root) then return end
+    if autoMagicBean then
+        if combatCurrent then combatCancel(root, "Magic Bean mode") end
+        clearSmileyTrip()
+        holdMagicBeanMode(humanoid, root)
+        explainDecision("Magic Bean", "standing still and placing only Magic Beans every 5.1 seconds")
         return
+    end
+    if toyPostCollect and serviceToyPostCollect(humanoid, root) then
+        explainDecision("Toy pause", "waiting one second after the toy visit before moving on")
+        return
+    end
+    preciseObservePendingGreen()
+    if preciseFarm.standAction=="full" and (boostMode or not farmPrecise or precisePollenPercent()<95) then
+        preciseReleaseStand()
     end
     questUpdateField()
     local zone = getSelectedZone()
@@ -17952,113 +19095,44 @@ function farmDecision(humanoid, root)
     end
     local bagDue = autoConvert and not boostMode and fullState == true and now - convertFullSince >= (convertWait or 15)
     local balloonAttemptDue = balloonDue and balloonConvertArmed and now >= balloonConvertRetryAt
-    if not lineupWindowPending and (bagDue or balloonAttemptDue) and now >= (convertNextAt or 0) then
-        releaseStandForPriority()
-        local started = startHiveConvert(root)
-        if started then
-            if balloonDue then balloonConvertArmed = false end
-            explainDecision("Convert started", bagDue and ("bag full from " .. fullSource) or "hive balloon is ready")
-        else
-            if bagDue then convertFullSince = now - (convertWait or 15) end
-            if balloonAttemptDue then balloonConvertRetryAt = now + 5 end
-            explainDecision("Convert unavailable", "owned hive, spawn position, or hive command is missing; will retry")
-        end
-        return
-    end
-    if autoConvert and fullState == true and not bagDue then
-        explainDecision("Convert waiting", string.format("bag full from %s; waiting %.1fs", fullSource, math.max(0, (convertWait or 15) - (now - convertFullSince))))
-    end
     if planterLinkStay and (not autoPlanters or not flowerZones:FindFirstChild(planterLinkStay.field)) then
         planterLinkStay = nil
         resetFieldReturn()
     end
-    -- After a confirmed claim, keep farming its field until a Token Link Collect
-    -- packet for a token spawned in that field arrives. Do not start another planter trip.
-    if autoPlanters and not lineupWindowPending and not boostMode and not planterLinkStay
-        and gatherMayInterrupt("planter", planterPlacementTrip or planterClaimPending
-            or planterPendingPlacement or planterClaimTripId)
-        and servicePlanters(humanoid, root) then
-        releaseStandForPriority()
-        resetFieldReturn()
-        yieldUrgentPetalsForTask(humanoid, root)
-        explainDecision("Planters", "visiting an owned mature planter or carrying out the highest-priority nectar assignment")
-        faceTowardFlame(humanoid, root)
+    local context={
+        releaseStand=releaseStandForPriority, zone=zone, now=now, fullState=fullState, fullSource=fullSource,
+        bagDue=bagDue, balloonDue=balloonDue, balloonAttemptDue=balloonAttemptDue,
+        outsideField=zone and not isInsideField(root.Position,zone),
+    }
+    if zone and not context.outsideField and not returnFieldTarget and not convertingHome
+        and serviceUrgentHaste(humanoid,root,zone) then
+        lastRankedFarmAction="Refresh Haste"
+        faceTowardFlame(humanoid,root)
         return
     end
-    if not lineupWindowPending and serviceCombat(humanoid, root, false) then
-        releaseStandForPriority()
-        return
-    end
-    if questAuto and not lineupWindowPending and not boostMode
-        and gatherMayInterrupt("quest", questNPCTarget or questNPCPending)
-        and serviceQuestNPC(humanoid, root) then
-        yieldUrgentPetalsForTask(humanoid, root)
-        releaseStandForPriority()
-        resetFieldReturn()
-        return
-    end
-    if not lineupWindowPending and not boostMode and serviceToys(humanoid, root) then
-        yieldUrgentPetalsForTask(humanoid, root)
-        releaseStandForPriority()
-        resetFieldReturn()
-        return
-    end
-    -- An eligible planter task outranks returning to the selected farm field.
-    -- When no planter task is due, finish the return walk, the center settle,
-    -- and the optional sprinkler before normal field farming.
-    if returnFieldTarget then
-        releaseStandForPriority()
-        if serviceFieldReturn(humanoid, root, getSelectedZone()) then return end
-    end
-    local campReady = not lineupWindowPending and campXflame and scorchIsUp() and (xflameCount() or 0) >= 25
-        and (not lineupXflameScorch or (lineupPrecisionSafe() and precisionSeconds() > 20 + (xflameCampTime or 0) and not preciseFarm.taskGoal))
-    if campReady and not isInsideField(root.Position, getSelectedZone()) then
-        local campZone = getSelectedZone()
-        if campZone then
-            releaseStandForPriority()
-            if serviceFieldReturn(humanoid, root, campZone) then
-                explainDecision("X-Flame camp", "returning to the field center before activating X-Flame")
-                return
+    if not boostMode and farmPrecise and precisePollenPercent()>=95 and zone
+        and not context.outsideField and not returnFieldTarget and not convertingHome then
+        if bagDue or balloonAttemptDue then
+            local convert=farmActionHandlers.Convert
+            if convert and convert(humanoid,root,context) then return end
+        end
+        local ready=preciseFarm.standAction=="full" or preciseFarm.postTaskReady
+            or preciseFarm.taskGoal or preciseFarm.target or preciseSelect(root,currentGoal(),nil,nil)
+        if ready then
+            local previous=lastRankedFarmRoot==root and lastRankedFarmAction
+            if not previous or previous=="Precise" or previous=="Precise bag conversion"
+                or previous=="Stand in Precise Shot" or previous=="Stand in Precise Shot at Capacity" then
+                if serviceFullBagPrecise(humanoid,root) then
+                    lastRankedFarmRoot=root
+                    lastRankedFarmAction="Precise bag conversion"
+                    return
+                end
+            else
+                context.fullPreciseReady=true
             end
         end
     end
-    if xflameCamp or campReady then
-        if updateScorchAndXflame(humanoid, root) then
-            releaseStandForPriority()
-            explainDecision("X-Flame camp", "holding the activated X-Flame until the camp timer or Scorch cutoff")
-            return
-        end
-    end
-    if updateScorchAndXflame(humanoid, root) then
-        releaseStandForPriority()
-        explainDecision("X-Flame camp", "camping the x-flame position after conversion and planters")
-        return
-    end
-    if not lineupXflameScorch and xflameCenterLocked() and holdFieldCenter(humanoid, root) then
-        releaseStandForPriority()
-        faceTowardFlame(humanoid, root)
-        return
-    end
-    if zone and not isInsideField(root.Position, zone) then
-        releaseStandForPriority()
-        if serviceFieldReturn(humanoid, root, zone) then return end
-    end
-    if planterLinkStay and not boostMode and collectTokenLink(humanoid, root) then
-        explainDecision("Planter field", "collecting Token Link in " .. planterLinkStay.field)
-        return
-    end
-    if runFarmActions(humanoid, root) then
-        return
-    end
-    if farmMarks and not insideMarkRadius(root.Position) then
-        local spot, mark = nearestMarkPoint(root.Position)
-        if spot then
-            steadyMove(humanoid, root, smoothMarkGoal(humanoid, root, spot, mark.radius), true)
-            faceTowardFlame(humanoid, root)
-            explainDecision("Marks", "staying inside marks because no current action has to finish outside them")
-            return
-        end
-    end
+    if runRankedFieldActions(humanoid,root,context) then return end
     smoothMarkApproach = nil
     faceTowardFlame(humanoid, root)
     explainDecision("Idle", "no higher-priority action has an eligible target; " .. tostring(tokenSelectionReason or "token selector has not run"))
@@ -18754,6 +19828,8 @@ tokenHubConnect(RunService.Heartbeat, function(delta)
             { cannonDebugReadout, "Cannon Routes", cannonDebugText },
             { movementDebugReadout, "Movement", movementDebugText },
             { particleColorReadout, "Particle and Collectible Inventory", particleColorTrackingText },
+            { warningDiskSizeReadout, "WarningDisk Sizes", warningDiskSizeText },
+            { largeWarningDiskReadout, "Large WarningDisks", largeWarningDiskText },
             { lobTokenReadout, "Lob Token Decals", trackedLobTokensText },
             { unknownCollectiblesReadout, "Unknown Collectibles", unknownCollectiblesText },
             { consoleReadout, "Console", consoleBody },
@@ -18794,8 +19870,21 @@ tokenHubConnect(RunService.Heartbeat, function(delta)
             releaseTravel(idleRoot)
         end
     end
+    if now>=nextWarningDiskSampleAt then
+        nextWarningDiskSampleAt=now+0.1
+        for disk in pairs(showerDisks) do sampleWarningDisk(disk) end
+    end
     if showLobSparkles and os.clock()>=nextLobHighlightAt then
         drawLobSparkleHighlights()
+    end
+    if showShowerHighlights and os.clock()>=nextShowerHighlightAt then
+        drawShowerHighlights()
+    end
+    if (showCoconutHighlights or showCoconutComboHighlights) and now>=nextCoconutHighlightAt then
+        drawCoconutHighlights()
+    end
+    if showGreenPartHighlights and os.clock()>=nextGreenPartHighlightAt then
+        drawGreenPartHighlights()
     end
     if os.clock() - avoidDrawAt >= 0.15 then
         avoidDrawAt = os.clock()
@@ -18845,3 +19934,4 @@ task.spawn(function()
         task.wait(1)
     end
 end)
+
